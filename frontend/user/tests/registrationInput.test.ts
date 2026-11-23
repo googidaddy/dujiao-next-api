@@ -1,0 +1,77 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  AUTH_TUTORIAL_PATH,
+  checkRegistrationPassword,
+  composeRegistrationEmail,
+  splitAllowedEmailLocalInput,
+  stripTrailingBareAt,
+} from '../src/utils/registrationInput.ts'
+
+const allowedDomains = ['gmail.com', 'qq.com', '163.com', 'foxmail.com']
+
+test('splitAllowedEmailLocalInput extracts prefix and canonical domain when pasted full email matches allowlist', () => {
+  assert.deepEqual(splitAllowedEmailLocalInput('alice@qq.com', allowedDomains), {
+    localPart: 'alice',
+    matchedDomain: 'qq.com',
+  })
+  assert.deepEqual(splitAllowedEmailLocalInput('  Bob.User@GMAIL.COM  ', allowedDomains), {
+    localPart: 'Bob.User',
+    matchedDomain: 'gmail.com',
+  })
+})
+
+test('splitAllowedEmailLocalInput preserves raw text when domain is incomplete or disallowed', () => {
+  assert.deepEqual(splitAllowedEmailLocalInput('alice', allowedDomains), {
+    localPart: 'alice',
+    matchedDomain: null,
+  })
+  assert.deepEqual(splitAllowedEmailLocalInput('alice@', allowedDomains), {
+    localPart: 'alice@',
+    matchedDomain: null,
+  })
+  assert.deepEqual(splitAllowedEmailLocalInput('alice@outlook.com', allowedDomains), {
+    localPart: 'alice@outlook.com',
+    matchedDomain: null,
+  })
+  assert.deepEqual(splitAllowedEmailLocalInput('a@b@qq.com', allowedDomains), {
+    localPart: 'a@b@qq.com',
+    matchedDomain: null,
+  })
+})
+
+test('composeRegistrationEmail avoids double-@ and preserves disallowed domain for allowlist error message', () => {
+  assert.equal(
+    composeRegistrationEmail(true, '', 'alice', 'gmail.com', allowedDomains),
+    'alice@gmail.com',
+  )
+  assert.equal(
+    composeRegistrationEmail(true, '', 'alice@QQ.com', 'gmail.com', allowedDomains),
+    'alice@qq.com',
+  )
+  assert.equal(
+    composeRegistrationEmail(true, '', 'alice@', 'gmail.com', allowedDomains),
+    'alice@gmail.com',
+  )
+  assert.equal(
+    composeRegistrationEmail(true, '', 'alice@outlook.com', 'gmail.com', allowedDomains),
+    'alice@outlook.com',
+  )
+  assert.equal(
+    composeRegistrationEmail(false, '  alice@example.com  ', '', '', allowedDomains),
+    'alice@example.com',
+  )
+  assert.equal(stripTrailingBareAt('  alice@  '), 'alice')
+})
+
+test('checkRegistrationPassword enforces 8+ chars with uppercase, lowercase and number', () => {
+  assert.equal(checkRegistrationPassword(''), null)
+  assert.equal(checkRegistrationPassword('Abc1234'), 'too_short')
+  assert.equal(checkRegistrationPassword('12345678'), 'missing_complexity')
+  assert.equal(checkRegistrationPassword('abcd1234'), 'missing_complexity')
+  assert.equal(checkRegistrationPassword('ABCD1234'), 'missing_complexity')
+  assert.equal(checkRegistrationPassword('Abcdefgh'), 'missing_complexity')
+  assert.equal(checkRegistrationPassword('Abcd1234'), null)
+  assert.equal(checkRegistrationPassword('Abcd1234!@#'), null)
+  assert.equal(AUTH_TUTORIAL_PATH, '/blog/delivery')
+})

@@ -8,6 +8,13 @@ import type { CaptchaPayload } from '../api'
 import ImageCaptcha from '../components/captcha/ImageCaptcha.vue'
 import TurnstileCaptcha from '../components/captcha/TurnstileCaptcha.vue'
 import { useFormValidation, getPasswordStrength } from './useFormValidation'
+import {
+  AUTH_TUTORIAL_PATH,
+  checkRegistrationPassword,
+  composeRegistrationEmail,
+  splitAllowedEmailLocalInput,
+  stripTrailingBareAt,
+} from '../utils/registrationInput'
 
 /**
  * 用户注册页共享逻辑（classic + vault 双模板共用）。
@@ -86,13 +93,22 @@ export function useRegister() {
     }
   }, { immediate: true })
 
-  const registrationEmail = computed(() => {
-    if (!emailDomainSelectionRequired.value) return email.value.trim()
-    const localPart = emailLocalPart.value.trim()
-    const domain = selectedEmailDomain.value.trim()
-    if (!localPart || !domain) return ''
-    return `${localPart}@${domain}`
+  watch(emailLocalPart, (rawValue) => {
+    if (!emailDomainSelectionRequired.value) return
+    const split = splitAllowedEmailLocalInput(rawValue, allowedEmailDomains.value)
+    if (split.matchedDomain) {
+      emailLocalPart.value = split.localPart
+      selectedEmailDomain.value = split.matchedDomain
+    }
   })
+
+  const registrationEmail = computed(() => composeRegistrationEmail(
+    emailDomainSelectionRequired.value,
+    email.value,
+    emailLocalPart.value,
+    selectedEmailDomain.value,
+    allowedEmailDomains.value,
+  ))
 
   const getEmailDomain = (value: string): string => {
     const normalized = value.trim().toLowerCase()
@@ -113,6 +129,17 @@ export function useRegister() {
   }
 
   const touchRegistrationEmail = () => {
+    if (emailDomainSelectionRequired.value) {
+      const split = splitAllowedEmailLocalInput(emailLocalPart.value, allowedEmailDomains.value)
+      if (split.matchedDomain) {
+        emailLocalPart.value = split.localPart
+        selectedEmailDomain.value = split.matchedDomain
+      } else {
+        emailLocalPart.value = stripTrailingBareAt(emailLocalPart.value)
+      }
+    } else {
+      email.value = email.value.trim()
+    }
     formValidation.touchField('email', registrationEmail.value)
   }
 
@@ -121,7 +148,12 @@ export function useRegister() {
   formValidation.addRule('email', formValidation.emailRule())
   formValidation.addRule('email', emailDomainRule)
   formValidation.addRule('password', formValidation.requiredRule())
-  formValidation.addRule('password', formValidation.minLengthRule(6))
+  formValidation.addRule('password', (value: string) => {
+    const issue = checkRegistrationPassword(value)
+    if (issue === 'too_short') return t('formValidation.passwordTooShort', { min: 8 })
+    if (issue === 'missing_complexity') return t('auth.register.passwordHint')
+    return null
+  })
 
   const startCountdown = () => {
     countdown.value = 60
@@ -254,6 +286,7 @@ export function useRegister() {
     inviteCode,
     inviteOnlyEnabled,
     loginLink,
+    tutorialLink: AUTH_TUTORIAL_PATH,
     passwordStrength,
     error,
     sending,

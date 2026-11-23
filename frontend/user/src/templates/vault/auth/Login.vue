@@ -9,11 +9,28 @@
       </div>
 
       <Card class="p-7 shadow-[var(--shadow-lg)] sm:p-9">
-        <div class="mb-7 text-center">
+        <div class="mb-6 text-center">
           <p class="text-[11px] font-bold uppercase tracking-[0.2em] text-primary">{{ brandSiteName }}</p>
           <h1 class="mt-3 text-3xl font-extrabold">{{ step === 'totp' ? t('auth.login.totp.title') : t('auth.login.title') }}</h1>
           <p class="mt-2 text-sm text-muted-foreground">{{ step === 'totp' ? t('auth.login.totp.subtitle') : t('auth.login.subtitle') }}</p>
         </div>
+
+        <RouterLink
+          v-if="step !== 'totp'"
+          :to="tutorialLink"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3 text-xs transition-colors hover:border-primary/50 hover:bg-primary/10"
+        >
+          <span class="flex items-center gap-2 text-muted-foreground">
+            <BookOpen class="h-4 w-4 shrink-0 text-primary" />
+            <span>{{ t('auth.common.tutorialPrompt') }}</span>
+          </span>
+          <span class="inline-flex shrink-0 items-center gap-1 font-bold text-primary">
+            {{ t('auth.common.tutorialAction') }}
+            <ArrowUpRight class="h-3.5 w-3.5" />
+          </span>
+        </RouterLink>
 
         <!-- 2FA -->
         <form v-if="step === 'totp'" class="grid gap-[18px]" @submit.prevent="handleVerify2FA">
@@ -68,7 +85,7 @@
                 :aria-invalid="hasError"
                 :aria-describedby="describedBy"
                 :placeholder="t('auth.login.emailPlaceholder')"
-                @blur="formValidation.touchField('email', email)"
+                @blur="email = email.trim(); formValidation.touchField('email', email)"
               />
             </template>
           </FormField>
@@ -125,9 +142,6 @@
               <input v-model="rememberMe" type="checkbox" class="h-4 w-4 accent-[var(--ui-accent)]" />
               {{ t('auth.login.rememberMe') }}
             </label>
-            <RouterLink v-if="emailVerificationEnabled" to="/auth/forgot" class="font-medium text-muted-foreground transition-colors hover:text-primary">
-              {{ t('auth.login.forgot') }}
-            </RouterLink>
           </div>
 
           <Alert v-if="info" class="border-success/40 text-center text-success">
@@ -194,7 +208,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Mail, Lock, ShieldCheck, Eye, EyeOff, LogIn } from 'lucide-vue-next'
+import { ArrowLeft, ArrowUpRight, BookOpen, Mail, Lock, ShieldCheck, Eye, EyeOff, LogIn } from 'lucide-vue-next'
 import ImageCaptcha from '../../../components/captcha/ImageCaptcha.vue'
 import TurnstileCaptcha from '../../../components/captcha/TurnstileCaptcha.vue'
 import FormField from '../../../components/FormField.vue'
@@ -216,7 +230,7 @@ const {
   error, info, formValidation,
   loginCaptchaEnabled, captchaProvider, captchaPayload, turnstileToken, turnstileSiteKey,
   imageCaptchaRef, turnstileRef, handleCaptchaConfigStale,
-  registrationEnabled, emailVerificationEnabled, inviteOnlyEnabled, registerLink, continueAfterLogin,
+  registrationEnabled, inviteOnlyEnabled, registerLink, tutorialLink, continueAfterLogin,
   showTelegramWidget, telegramWidgetRef, showTelegramOidc, startTelegramOidc,
   showMiniAppLoginHint, attemptingMiniAppLogin, showTelegramMiniAppEntry, openTelegramMiniAppEntry,
   googleClientID, googleButtonLocale, googleIdentityUXMode, googleRedirectLoginURI,

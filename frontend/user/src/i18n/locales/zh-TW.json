@@ -1013,7 +1013,9 @@
       "captchaRefreshing": "刷新中...",
       "captchaCodePlaceholder": "請輸入圖片驗證碼",
       "showPassword": "顯示密碼",
-      "hidePassword": "隱藏密碼"
+      "hidePassword": "隱藏密碼",
+      "tutorialPrompt": "註冊或登入遇到問題？",
+      "tutorialAction": "查看圖文教學"
     },
     "login": {
       "title": "用戶登入",

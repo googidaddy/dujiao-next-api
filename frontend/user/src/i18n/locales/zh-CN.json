@@ -965,7 +965,9 @@
       "captchaRefreshing": "刷新中...",
       "captchaCodePlaceholder": "请输入图片验证码",
       "showPassword": "显示密码",
-      "hidePassword": "隐藏密码"
+      "hidePassword": "隐藏密码",
+      "tutorialPrompt": "注册或登录遇到问题？",
+      "tutorialAction": "查看图文教程"
     },
     "login": {
       "title": "用户登录",

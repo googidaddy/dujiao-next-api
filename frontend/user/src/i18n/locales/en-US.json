@@ -1013,7 +1013,9 @@
       "captchaRefreshing": "Refreshing...",
       "captchaCodePlaceholder": "Enter the image captcha",
       "showPassword": "Show password",
-      "hidePassword": "Hide password"
+      "hidePassword": "Hide password",
+      "tutorialPrompt": "Need help signing up or logging in?",
+      "tutorialAction": "View tutorial"
     },
     "login": {
       "title": "User Login",

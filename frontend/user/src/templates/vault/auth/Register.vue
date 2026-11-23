@@ -17,11 +17,27 @@
         </div>
 
         <template v-else>
-          <div class="mb-7 text-center">
+          <div class="mb-6 text-center">
             <p class="text-[11px] font-bold uppercase tracking-[0.2em] text-primary">{{ brandSiteName }}</p>
             <h1 class="mt-3 text-3xl font-extrabold">{{ t('auth.register.title') }}</h1>
             <p class="mt-2 text-sm text-muted-foreground">{{ t('auth.register.subtitle') }}</p>
           </div>
+
+          <RouterLink
+            :to="tutorialLink"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="mb-6 flex items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3 text-xs transition-colors hover:border-primary/50 hover:bg-primary/10"
+          >
+            <span class="flex items-center gap-2 text-muted-foreground">
+              <BookOpen class="h-4 w-4 shrink-0 text-primary" />
+              <span>{{ t('auth.common.tutorialPrompt') }}</span>
+            </span>
+            <span class="inline-flex shrink-0 items-center gap-1 font-bold text-primary">
+              {{ t('auth.common.tutorialAction') }}
+              <ArrowUpRight class="h-3.5 w-3.5" />
+            </span>
+          </RouterLink>
 
           <form class="grid gap-[18px]" @submit.prevent="handleRegister">
             <!-- 邀请码 -->
@@ -43,7 +59,7 @@
                   v-model="emailLocalPart"
                   type="text"
                   required
-                  autocomplete="username"
+                  autocomplete="off"
                   class="h-11"
                   :class="{ 'ring-2 ring-destructive/50': formValidation.hasError('email') }"
                   :placeholder="t('auth.register.emailLocalPlaceholder')"
@@ -187,7 +203,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Mail, Lock, ShieldCheck, Eye, EyeOff, UserPlus, Ticket } from 'lucide-vue-next'
+import { ArrowLeft, ArrowUpRight, BookOpen, Mail, Lock, ShieldCheck, Eye, EyeOff, UserPlus, Ticket } from 'lucide-vue-next'
 import ImageCaptcha from '../../../components/captcha/ImageCaptcha.vue'
 import TurnstileCaptcha from '../../../components/captcha/TurnstileCaptcha.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -202,7 +218,7 @@ const { t } = useI18n()
 
 const {
   userAuthStore, brandSiteName,
-  email, emailLocalPart, selectedEmailDomain, password, showPassword, code, agreed, inviteCode, inviteOnlyEnabled, loginLink,
+  email, emailLocalPart, selectedEmailDomain, password, showPassword, code, agreed, inviteCode, inviteOnlyEnabled, loginLink, tutorialLink,
   passwordStrength, error, sending, countdown,
   captchaPayload, turnstileToken, imageCaptchaRef, turnstileRef,
   captchaProvider, sendCodeCaptchaEnabled, turnstileSiteKey,

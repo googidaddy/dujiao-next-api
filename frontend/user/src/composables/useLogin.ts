@@ -24,6 +24,7 @@ import {
 import ImageCaptcha from '../components/captcha/ImageCaptcha.vue'
 import TurnstileCaptcha from '../components/captcha/TurnstileCaptcha.vue'
 import { useFormValidation } from './useFormValidation'
+import { AUTH_TUTORIAL_PATH } from '../utils/registrationInput'
 
 /**
  * 用户登录页共享逻辑（classic + vault 双模板共用）。
@@ -156,6 +157,7 @@ export function useLogin() {
 
   const performLogin = async () => {
     error.value = ''
+    email.value = email.value.trim()
     if (!formValidation.validateAll({ email: email.value, password: password.value })) return
 
     if (loginCaptchaEnabled.value && captchaProvider.value === 'image') {
@@ -511,6 +513,7 @@ export function useLogin() {
     emailVerificationEnabled,
     inviteOnlyEnabled,
     registerLink,
+    tutorialLink: AUTH_TUTORIAL_PATH,
     continueAfterLogin,
     // telegram
     showTelegramWidget,
