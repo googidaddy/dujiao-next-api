@@ -310,6 +310,12 @@ const routes = [
         meta: { permission: 'GET:/admin/product-mappings' },
       },
       {
+        path: 'supply-pool',
+        name: 'supply-pool',
+        component: () => import('@/views/admin/SupplyPool.vue'),
+        meta: { permission: 'GET:/admin/supply-pool/plans' },
+      },
+      {
         path: 'procurement-orders',
         name: 'procurement-orders',
         component: () => import('@/views/admin/ProcurementOrders.vue'),

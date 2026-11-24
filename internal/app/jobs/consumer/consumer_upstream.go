@@ -12,16 +12,27 @@ import (
 
 // handleUpstreamSyncStock 处理上游库存同步任务。
 func (c *Consumer) handleUpstreamSyncStock(_ context.Context, _ *asynq.Task) error {
-	if c == nil || c.ProductMappingService == nil {
+	if c == nil || (c.ProductMappingService == nil && c.SupplyPoolService == nil) {
 		logger.Debugw("worker_upstream_sync_stock_skip_nil", "consumer_nil", c == nil)
 		return nil
 	}
 	cfg, _ := c.SettingService.GetUpstreamSyncConfig("5m")
-	if err := c.ProductMappingService.SyncAllStock(cfg); err != nil {
-		logger.Warnw("worker_upstream_sync_stock_failed", "error", err)
-		return err
+	var firstErr error
+	if c.ProductMappingService != nil {
+		if err := c.ProductMappingService.SyncAllStock(cfg); err != nil {
+			logger.Warnw("worker_upstream_sync_stock_failed", "error", err)
+			firstErr = err
+		}
 	}
-	return nil
+	if c.SupplyPoolService != nil {
+		if err := c.SupplyPoolService.SyncAll(cfg); err != nil {
+			logger.Warnw("worker_supply_pool_sync_failed", "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
 }
 
 // handleProcurementSubmit 处理采购单提交上游任务。
@@ -72,13 +83,58 @@ func (c *Consumer) handleProcurementPollStatus(_ context.Context, task *asynq.Ta
 	return nil
 }
 
-// handleProcurementSyncAccepted 处理 accepted 采购单的定时巡检任务。
+// handleProcurementSyncAccepted 处理 accepted 采购单及供货池分片的定时巡检任务。
 func (c *Consumer) handleProcurementSyncAccepted(_ context.Context, _ *asynq.Task) error {
-	if c == nil || c.ProcurementOrderService == nil {
+	if c == nil {
 		logger.Debugw("worker_procurement_sync_accepted_skip_nil")
 		return nil
 	}
-	c.ProcurementOrderService.SyncAcceptedOrders()
+	if c.ProcurementOrderService != nil {
+		c.ProcurementOrderService.SyncAcceptedOrders()
+	}
+	if c.SupplyPoolService != nil {
+		c.SupplyPoolService.SyncStalledLegs()
+	}
+	return nil
+}
+
+// handleSupplyPoolLegSubmit 处理智能供货池分片提交任务。
+func (c *Consumer) handleSupplyPoolLegSubmit(_ context.Context, task *asynq.Task) error {
+	if c == nil || task == nil || c.SupplyPoolService == nil {
+		return nil
+	}
+	var payload queue.SupplyPoolLegPayload
+	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
+		logger.Warnw("worker_supply_pool_leg_submit_unmarshal_failed", "error", err)
+		return err
+	}
+	if payload.LegID == 0 {
+		return nil
+	}
+	if err := c.SupplyPoolService.SubmitLeg(payload.LegID); err != nil {
+		logger.Warnw("worker_supply_pool_leg_submit_failed", "leg_id", payload.LegID, "error", err)
+		return err
+	}
+	return nil
+}
+
+// handleSupplyPoolLegPoll 处理智能供货池分片状态轮询任务。
+func (c *Consumer) handleSupplyPoolLegPoll(_ context.Context, task *asynq.Task) error {
+	if c == nil || task == nil || c.SupplyPoolService == nil {
+		return nil
+	}
+	var payload queue.SupplyPoolLegPayload
+	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
+		logger.Warnw("worker_supply_pool_leg_poll_unmarshal_failed", "error", err)
+		return err
+	}
+	if payload.LegID == 0 {
+		return nil
+	}
+	if err := c.SupplyPoolService.PollLeg(payload.LegID); err != nil {
+		logger.Warnw("worker_supply_pool_leg_poll_failed", "leg_id", payload.LegID, "error", err)
+		return err
+	}
 	return nil
 }
 

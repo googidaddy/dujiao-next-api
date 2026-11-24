@@ -37,6 +37,7 @@ import (
 	resellerstore "github.com/dujiao-next/internal/modules/reseller/infrastructure/gormstore"
 	settingsstore "github.com/dujiao-next/internal/modules/settings/infrastructure/gormstore"
 	siteconnectiondomain "github.com/dujiao-next/internal/modules/siteconnection/domain"
+	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	broadcastdomain "github.com/dujiao-next/internal/modules/telegram/broadcast/domain"
 	walletdomain "github.com/dujiao-next/internal/modules/wallet/domain"
 )
@@ -98,6 +99,10 @@ func AutoMigrate() error {
 		&siteconnectiondomain.Connection{},
 		&mappingdomain.Mapping{},
 		&mappingdomain.SKUMapping{},
+		&supplypooldomain.PoolSKU{},
+		&supplypooldomain.PoolSource{},
+		&supplypooldomain.PoolPlan{},
+		&supplypooldomain.PoolLeg{},
 		&procurementdomain.Order{},
 		&downstreamcallbackdomain.OrderRef{},
 		&reconciliationdomain.Job{},

@@ -437,6 +437,12 @@ const navGroups = computed<NavGroup[]>(() => {
           permission: 'GET:/admin/product-mappings',
         },
         {
+          label: t('admin.navItems.supplyPool'),
+          to: '/supply-pool',
+          icon: SlidersHorizontal,
+          permission: 'GET:/admin/supply-pool/plans',
+        },
+        {
           label: t('admin.navItems.procurementOrders'),
           to: '/procurement-orders',
           icon: Truck,

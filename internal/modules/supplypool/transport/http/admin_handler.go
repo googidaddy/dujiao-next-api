@@ -1,0 +1,367 @@
+package supplypoolhttp
+
+import (
+	"context"
+	"errors"
+
+	settingsintegration "github.com/dujiao-next/internal/modules/settings/schema/integration"
+	supplypoolapp "github.com/dujiao-next/internal/modules/supplypool/application"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
+	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
+	"github.com/dujiao-next/internal/platform/http/ginutil"
+	"github.com/dujiao-next/internal/platform/http/response"
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
+)
+
+type SupplyPoolUseCase interface {
+	GetProductPoolOverview(productID uint) (*supplypoolapp.ProductPoolOverview, error)
+	SaveSKUPolicy(input supplypoolapp.SaveSKUPolicyInput) (*supplypooldomain.PoolSKU, error)
+	BatchSaveSKUPolicy(input supplypoolapp.BatchSaveSKUPolicyInput) (int, error)
+	AddSource(ctx context.Context, input supplypoolapp.AddSourceInput) (*supplypooldomain.PoolSource, error)
+	UpdateSource(sourceID uint, tier int, enabled bool) (*supplypooldomain.PoolSource, error)
+	RemoveSource(sourceID uint) error
+	SearchUpstreamCandidates(ctx context.Context, localSKUID uint, connectionID uint, keyword string) ([]supplypoolcontract.UpstreamSearchCandidate, error)
+	SyncPoolSKU(ctx context.Context, localSKUID uint) error
+	SyncAll(cfg settingsintegration.UpstreamSyncConfig) error
+	ListPlans(filter supplypoolcontract.PlanListFilter) ([]supplypooldomain.PoolPlan, int64, error)
+	GetPlan(planID uint) (*supplypooldomain.PoolPlan, error)
+	RetryShortage(ctx context.Context, planID uint) (*supplypooldomain.PoolPlan, error)
+	ManualFillShortage(planID uint, rawPayload string) (*supplypooldomain.PoolPlan, error)
+	DeliverPartialAndRefund(planID uint, remark string) (*supplypooldomain.PoolPlan, error)
+}
+
+type AdminHandler struct {
+	service SupplyPoolUseCase
+}
+
+func NewAdminHandler(service SupplyPoolUseCase) *AdminHandler {
+	if service == nil {
+		panic("supplypool admin handler: service is nil")
+	}
+	return &AdminHandler{service: service}
+}
+
+func (h *AdminHandler) GetProductPool(c *gin.Context) {
+	productID, err := ginutil.ParseParamUint(c, "product_id")
+	if err != nil || productID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	overview, err := h.service.GetProductPoolOverview(productID)
+	if err != nil {
+		if errors.Is(err, supplypoolcontract.ErrPoolSKUNotFound) {
+			ginutil.RespondError(c, response.CodeNotFound, "error.product_not_found", nil)
+			return
+		}
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, overview)
+}
+
+type saveSKUPolicyRequest struct {
+	Enabled              bool    `json:"enabled"`
+	PreferLocalAutoStock bool    `json:"prefer_local_auto_stock"`
+	PricingEnabled       bool    `json:"pricing_enabled"`
+	MarkupPercent        float64 `json:"markup_percent"`
+	MarkupFixed          float64 `json:"markup_fixed"`
+	RoundingMode         string  `json:"rounding_mode"`
+	MinPrice             float64 `json:"min_price"`
+	MinUnitProfit        float64 `json:"min_unit_profit"`
+	AgentStockRatio      float64 `json:"agent_stock_ratio"`
+	ApplyPriceNow        bool    `json:"apply_price_now"`
+}
+
+func (h *AdminHandler) SaveSKUPolicy(c *gin.Context) {
+	skuID, err := ginutil.ParseParamUint(c, "sku_id")
+	if err != nil || skuID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req saveSKUPolicyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	saved, err := h.service.SaveSKUPolicy(supplypoolapp.SaveSKUPolicyInput{
+		LocalSKUID:           skuID,
+		Enabled:              req.Enabled,
+		PreferLocalAutoStock: req.PreferLocalAutoStock,
+		PricingEnabled:       req.PricingEnabled,
+		MarkupPercent:        decimal.NewFromFloat(req.MarkupPercent),
+		MarkupFixed:          decimal.NewFromFloat(req.MarkupFixed),
+		RoundingMode:         req.RoundingMode,
+		MinPrice:             decimal.NewFromFloat(req.MinPrice),
+		MinUnitProfit:        decimal.NewFromFloat(req.MinUnitProfit),
+		AgentStockRatio:      decimal.NewFromFloat(req.AgentStockRatio),
+		ApplyPriceNow:        req.ApplyPriceNow,
+	})
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, saved)
+}
+
+type batchSavePolicyRequest struct {
+	LocalSKUIDs          []uint   `json:"local_sku_ids" binding:"required"`
+	Enabled              *bool    `json:"enabled"`
+	PreferLocalAutoStock *bool    `json:"prefer_local_auto_stock"`
+	PricingEnabled       *bool    `json:"pricing_enabled"`
+	MarkupPercent        *float64 `json:"markup_percent"`
+	MarkupFixed          *float64 `json:"markup_fixed"`
+	RoundingMode         *string  `json:"rounding_mode"`
+	MinPrice             *float64 `json:"min_price"`
+	MinUnitProfit        *float64 `json:"min_unit_profit"`
+	AgentStockRatio      *float64 `json:"agent_stock_ratio"`
+	ApplyPriceNow        bool     `json:"apply_price_now"`
+}
+
+func (h *AdminHandler) BatchSaveSKUPolicy(c *gin.Context) {
+	var req batchSavePolicyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	input := supplypoolapp.BatchSaveSKUPolicyInput{
+		LocalSKUIDs:          req.LocalSKUIDs,
+		Enabled:              req.Enabled,
+		PreferLocalAutoStock: req.PreferLocalAutoStock,
+		PricingEnabled:       req.PricingEnabled,
+		RoundingMode:         req.RoundingMode,
+		ApplyPriceNow:        req.ApplyPriceNow,
+	}
+	if req.MarkupPercent != nil {
+		v := decimal.NewFromFloat(*req.MarkupPercent)
+		input.MarkupPercent = &v
+	}
+	if req.MarkupFixed != nil {
+		v := decimal.NewFromFloat(*req.MarkupFixed)
+		input.MarkupFixed = &v
+	}
+	if req.MinPrice != nil {
+		v := decimal.NewFromFloat(*req.MinPrice)
+		input.MinPrice = &v
+	}
+	if req.MinUnitProfit != nil {
+		v := decimal.NewFromFloat(*req.MinUnitProfit)
+		input.MinUnitProfit = &v
+	}
+	if req.AgentStockRatio != nil {
+		v := decimal.NewFromFloat(*req.AgentStockRatio)
+		input.AgentStockRatio = &v
+	}
+	updated, err := h.service.BatchSaveSKUPolicy(input)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, gin.H{"updated": updated})
+}
+
+type addSourceRequest struct {
+	ConnectionID      uint  `json:"connection_id" binding:"required"`
+	UpstreamProductID uint  `json:"upstream_product_id" binding:"required"`
+	UpstreamSKUID     uint  `json:"upstream_sku_id" binding:"required"`
+	Tier              int   `json:"tier"`
+	Enabled           *bool `json:"enabled"`
+}
+
+func (h *AdminHandler) AddSource(c *gin.Context) {
+	skuID, err := ginutil.ParseParamUint(c, "sku_id")
+	if err != nil || skuID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req addSourceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	src, err := h.service.AddSource(c.Request.Context(), supplypoolapp.AddSourceInput{
+		LocalSKUID:        skuID,
+		ConnectionID:      req.ConnectionID,
+		UpstreamProductID: req.UpstreamProductID,
+		UpstreamSKUID:     req.UpstreamSKUID,
+		Tier:              req.Tier,
+		Enabled:           enabled,
+	})
+	if err != nil {
+		if errors.Is(err, supplypoolcontract.ErrSourceDuplicate) {
+			ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+			return
+		}
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, src)
+}
+
+type updateSourceRequest struct {
+	Tier    int  `json:"tier"`
+	Enabled bool `json:"enabled"`
+}
+
+func (h *AdminHandler) UpdateSource(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil || id == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req updateSourceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	src, err := h.service.UpdateSource(id, req.Tier, req.Enabled)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, src)
+}
+
+func (h *AdminHandler) RemoveSource(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil || id == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	if err := h.service.RemoveSource(id); err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, gin.H{"deleted": true})
+}
+
+func (h *AdminHandler) SearchCandidates(c *gin.Context) {
+	localSKUID, _ := ginutil.ParseQueryUint(c.Query("local_sku_id"), false)
+	connID, _ := ginutil.ParseQueryUint(c.Query("connection_id"), false)
+	keyword := c.Query("keyword")
+
+	items, err := h.service.SearchUpstreamCandidates(c.Request.Context(), localSKUID, connID, keyword)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, gin.H{"items": items})
+}
+
+type triggerSyncRequest struct {
+	LocalSKUID uint `json:"local_sku_id"`
+}
+
+func (h *AdminHandler) TriggerSync(c *gin.Context) {
+	var req triggerSyncRequest
+	_ = c.ShouldBindJSON(&req)
+	if req.LocalSKUID > 0 {
+		if err := h.service.SyncPoolSKU(c.Request.Context(), req.LocalSKUID); err != nil {
+			ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+			return
+		}
+		response.Success(c, gin.H{"synced": true})
+		return
+	}
+	if err := h.service.SyncAll(settingsintegration.UpstreamSyncConfig{
+		SyncConnConcurrency: 3,
+		SyncPageSize:        50,
+		SyncMaxPages:        200,
+	}); err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, gin.H{"synced": true})
+}
+
+func (h *AdminHandler) ListPlans(c *gin.Context) {
+	page, pageSize := ginutil.ParsePagination(c)
+	localSKUID, _ := ginutil.ParseQueryUint(c.Query("local_sku_id"), false)
+	plans, total, err := h.service.ListPlans(supplypoolcontract.PlanListFilter{
+		Status:     c.Query("status"),
+		LocalSKUID: localSKUID,
+		Search:     c.Query("search"),
+		Page:       page,
+		PageSize:   pageSize,
+	})
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.SuccessWithPage(c, plans, response.BuildPagination(page, pageSize, total))
+}
+
+func (h *AdminHandler) GetPlan(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil || id == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	plan, err := h.service.GetPlan(id)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeNotFound, "error.not_found", err)
+		return
+	}
+	response.Success(c, plan)
+}
+
+func (h *AdminHandler) RetryShortage(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil || id == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	plan, err := h.service.RetryShortage(c.Request.Context(), id)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, plan)
+}
+
+type manualFillRequest struct {
+	Payload string `json:"payload" binding:"required"`
+}
+
+func (h *AdminHandler) ManualFillShortage(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil || id == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req manualFillRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	plan, err := h.service.ManualFillShortage(id, req.Payload)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, plan)
+}
+
+type partialDeliverRequest struct {
+	Remark string `json:"remark"`
+}
+
+func (h *AdminHandler) DeliverPartialAndRefund(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil || id == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req partialDeliverRequest
+	_ = c.ShouldBindJSON(&req)
+	plan, err := h.service.DeliverPartialAndRefund(id, req.Remark)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, plan)
+}

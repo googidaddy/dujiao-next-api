@@ -16,6 +16,7 @@ import (
 	productapplication "github.com/dujiao-next/internal/modules/catalog/product/application"
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
 	"github.com/dujiao-next/internal/modules/catalog/product/manualform"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	upstreamtransport "github.com/dujiao-next/internal/modules/upstreamapi/transport/http"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	"github.com/dujiao-next/internal/shared/jsonmap"
@@ -41,6 +42,8 @@ func NewHandler(c *container.Container) *upstreamtransport.Handler {
 		DownstreamRefs:    c.DownstreamOrderRefRepo,
 		Connections:       c.SiteConnectionRepo,
 		ConnectionSecrets: c.SiteConnectionService,
+		SupplyPool:        c.SupplyPoolService,
+		PoolCallbacks:     c.SupplyPoolService,
 	})
 }
 
@@ -121,7 +124,7 @@ func mapOrderError(err error) error {
 		{[]error{orderapp.ErrOrderNotFound}, upstreamtransport.ErrOrderNotFound},
 		{[]error{orderapp.ErrOrderCancelNotAllowed}, upstreamtransport.ErrOrderCancelNotAllowed},
 		{[]error{walletcontract.ErrInsufficientBalance}, upstreamtransport.ErrWalletInsufficient},
-		{[]error{orderapp.ErrCardSecretInsufficient, orderapp.ErrManualStockInsufficient}, upstreamtransport.ErrStockInsufficient},
+		{[]error{orderapp.ErrCardSecretInsufficient, orderapp.ErrManualStockInsufficient, supplypoolcontract.ErrStockInsufficient}, upstreamtransport.ErrStockInsufficient},
 		{[]error{orderapp.ErrProductNotAvailable, productcontract.ErrNotFound}, upstreamtransport.ErrProductUnavailable},
 		{[]error{orderapp.ErrProductSKUInvalid, orderapp.ErrProductSKURequired}, upstreamtransport.ErrSKUUnavailable},
 		{[]error{orderapp.ErrInvalidOrderItem}, upstreamtransport.ErrInvalidOrderItem},

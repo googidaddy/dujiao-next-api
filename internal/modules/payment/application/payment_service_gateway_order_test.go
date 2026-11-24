@@ -2040,11 +2040,10 @@ func TestFixedCreationFreezeAndOriginalRequestRecovery(t *testing.T) {
 	}
 }
 
-func TestFixedPaymentRejectsUpstreamBeforeCollectingFunds(t *testing.T) {
+func TestFixedPaymentRejectsUnknownFulfillmentBeforeCollectingFunds(t *testing.T) {
 	svc, db := setupPaymentServiceWalletTest(t)
-	order := createFixedCashierOrder(t, db, "UPSTREAM-U", 1, 100)
-	item := orderdomain.OrderItem{OrderID: order.ID, ProductID: 1, SKUID: 1, Quantity: 1, TitleJSON: jsonmap.JSON{"en": "test"}, FulfillmentType: constants.FulfillmentTypeUpstream}
-	if err := db.Create(&item).Error; err != nil {
+	order := createFixedCashierOrder(t, db, "UNKNOWN-FT", 1, 100)
+	if err := db.Model(&orderdomain.OrderItem{}).Where("order_id = ?", order.ID).Update("fulfillment_type", "unknown_type").Error; err != nil {
 		t.Fatal(err)
 	}
 	channel := paymentdomain.PaymentChannel{Name: "Fixed", ProviderType: constants.PaymentProviderEpusdt, ChannelType: "epusdt", IsActive: true, ConfigJSON: jsonmap.JSON{"fixed_payment_intent": true}}
@@ -2052,11 +2051,11 @@ func TestFixedPaymentRejectsUpstreamBeforeCollectingFunds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := svc.CreatePayment(CreatePaymentInput{OrderID: order.ID, ChannelID: channel.ID}); !errors.Is(err, ErrPaymentChannelNotAllowedForProduct) {
-		t.Fatalf("upstream accepted: %v", err)
+		t.Fatalf("unknown fulfillment accepted: %v", err)
 	}
 	var count int64
 	if err := db.Model(&paymentdomain.Payment{}).Count(&count).Error; err != nil || count != 0 {
-		t.Fatal("upstream collection created")
+		t.Fatal("unknown fulfillment collection created")
 	}
 }
 

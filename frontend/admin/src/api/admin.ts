@@ -323,6 +323,175 @@ export interface ComplianceAcknowledgePayload {
   segment3: string
 }
 
+export interface SupplyPoolLocalSKUView {
+  id: number
+  product_id: number
+  sku_code: string
+  spec_values_json: Record<string, string>
+  price_amount: string | number
+  cost_price_amount: string | number
+  is_active: boolean
+  auto_stock_available: number
+}
+
+export interface SupplyPoolLocalProductView {
+  id: number
+  title_json: Record<string, string>
+  fulfillment_type: string
+  has_manual_form_schema: boolean
+  is_active: boolean
+  price_amount: string | number
+  cost_price_amount: string | number
+  skus: SupplyPoolLocalSKUView[]
+}
+
+export interface SupplyPoolPolicy {
+  id: number
+  product_id: number
+  local_sku_id: number
+  enabled: boolean
+  prefer_local_auto_stock: boolean
+  pricing_enabled: boolean
+  markup_percent: string | number
+  markup_fixed: string | number
+  rounding_mode: 'none' | 'ceil_tenth' | 'ceil_int'
+  min_price: string | number
+  min_unit_profit: string | number
+  agent_stock_ratio: string | number
+  anchor_source_id: number
+  anchor_effective_cost: string | number
+  last_synced_at?: string
+}
+
+export interface SupplyPoolSource {
+  id: number
+  pool_sku_id: number
+  local_sku_id: number
+  connection_id: number
+  upstream_product_id: number
+  upstream_sku_id: number
+  upstream_sku_code: string
+  upstream_title: string
+  tier: number
+  enabled: boolean
+  upstream_price: string | number
+  effective_cost: string | number
+  upstream_stock: number
+  upstream_is_active: boolean
+  circuit_until?: string | null
+  fail_streak: number
+  last_error?: string
+  last_synced_at?: string | null
+}
+
+export interface SupplyPoolSKUItem {
+  local_sku: SupplyPoolLocalSKUView
+  policy?: SupplyPoolPolicy
+  sources: SupplyPoolSource[]
+  anchor_cost: string
+  preview_price: string
+  profit_margin_pct: string
+  visible_stock: number
+  unlimited_stock: boolean
+}
+
+export interface SupplyPoolOverview {
+  product: SupplyPoolLocalProductView
+  items: SupplyPoolSKUItem[]
+}
+
+export interface SupplyPoolCandidate {
+  connection_id: number
+  connection_name: string
+  exchange_rate: string
+  upstream_product_id: number
+  upstream_product_title: Record<string, string>
+  upstream_fulfillment_type: string
+  has_manual_form: boolean
+  upstream_sku_id: number
+  upstream_sku_code: string
+  upstream_spec_values: Record<string, string>
+  upstream_price: string
+  effective_cost: string
+  upstream_stock: number
+  already_in_pool: boolean
+}
+
+export interface SupplyPoolLeg {
+  id: number
+  plan_id: number
+  leg_seq: number
+  source_id: number
+  connection_id: number
+  upstream_product_id: number
+  upstream_sku_id: number
+  tier: number
+  quantity: number
+  expected_unit_cost: string | number
+  downstream_order_no: string
+  upstream_order_id: number
+  upstream_order_no: string
+  upstream_amount: string | number
+  upstream_currency: string
+  status: string
+  payload: string
+  error_message: string
+  retry_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface SupplyPoolPlan {
+  id: number
+  local_order_id: number
+  local_order_no: string
+  product_id: number
+  local_sku_id: number
+  total_quantity: number
+  local_auto_quantity: number
+  local_auto_payload: string
+  manual_append_quantity: number
+  manual_append_payload: string
+  local_sell_unit: string | number
+  local_sell_total: string | number
+  min_profit_total: string | number
+  locked_cost_total: string | number
+  currency: string
+  status: string
+  shortage_reason: string
+  next_leg_seq: number
+  legs?: SupplyPoolLeg[]
+  created_at: string
+  updated_at: string
+}
+
+export interface SaveSupplyPoolSKUPolicyPayload {
+  enabled: boolean
+  prefer_local_auto_stock: boolean
+  pricing_enabled: boolean
+  markup_percent: number
+  markup_fixed: number
+  rounding_mode: string
+  min_price: number
+  min_unit_profit: number
+  agent_stock_ratio: number
+  apply_price_now: boolean
+}
+
+export interface BatchSaveSupplyPoolPolicyPayload {
+  local_sku_ids: number[]
+  enabled?: boolean
+  prefer_local_auto_stock?: boolean
+  pricing_enabled?: boolean
+  markup_percent?: number
+  markup_fixed?: number
+  rounding_mode?: string
+  min_price?: number
+  min_unit_profit?: number
+  agent_stock_ratio?: number
+  apply_price_now: boolean
+}
+
 export const adminAPI = {
   login: (data: AdminLoginRequest) => api.post('/admin/login', data),
   verify2FA: (data: Verify2FAPayload) => api.post('/admin/login/verify-2fa', data),
@@ -636,6 +805,23 @@ export const adminAPI = {
   downloadProcurementUpstreamPayload: (id: number) => api.get(`/admin/procurement-orders/${id}/upstream-payload/download`, { blob: true }),
   retryProcurementOrder: (id: number) => api.post(`/admin/procurement-orders/${id}/retry`),
   cancelProcurementOrder: (id: number) => api.post(`/admin/procurement-orders/${id}/cancel`),
+
+  // 智能供货池 (Smart Supply Pool)
+  getSupplyPoolProduct: (productId: number) => api.get(`/admin/supply-pool/products/${productId}`),
+  saveSupplyPoolSKUPolicy: (skuId: number, data: SaveSupplyPoolSKUPolicyPayload) => api.put(`/admin/supply-pool/skus/${skuId}`, data),
+  batchSaveSupplyPoolPolicy: (data: BatchSaveSupplyPoolPolicyPayload) => api.post('/admin/supply-pool/skus/batch-policy', data),
+  addSupplyPoolSource: (skuId: number, data: { connection_id: number; upstream_product_id: number; upstream_sku_id: number; tier: number; enabled?: boolean }) =>
+    api.post(`/admin/supply-pool/skus/${skuId}/sources`, data),
+  updateSupplyPoolSource: (id: number, data: { tier: number; enabled: boolean }) => api.put(`/admin/supply-pool/sources/${id}`, data),
+  removeSupplyPoolSource: (id: number) => api.delete(`/admin/supply-pool/sources/${id}`),
+  searchSupplyPoolCandidates: (params: { local_sku_id?: number; connection_id?: number; keyword?: string }) =>
+    api.get('/admin/supply-pool/candidates', { params }),
+  syncSupplyPool: (data?: { local_sku_id?: number }) => api.post('/admin/supply-pool/sync', data || {}),
+  getSupplyPoolPlans: (params?: Record<string, unknown>) => api.get('/admin/supply-pool/plans', { params }),
+  getSupplyPoolPlan: (id: number) => api.get(`/admin/supply-pool/plans/${id}`),
+  retrySupplyPoolShortage: (id: number) => api.post(`/admin/supply-pool/plans/${id}/retry`),
+  manualFillSupplyPoolShortage: (id: number, data: { payload: string }) => api.post(`/admin/supply-pool/plans/${id}/manual-fill`, data),
+  partialDeliverSupplyPoolShortage: (id: number, data?: { remark?: string }) => api.post(`/admin/supply-pool/plans/${id}/partial-deliver`, data || {}),
 
   // 对账管理
   runReconciliation: (data: { connection_id: number; type: string; time_range_start: string; time_range_end: string }) => api.post('/admin/reconciliation/run', data),

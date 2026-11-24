@@ -7,6 +7,9 @@ import (
 
 	"github.com/dujiao-next/internal/config"
 	"github.com/dujiao-next/internal/constants"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
+	"github.com/dujiao-next/internal/modules/payment/infrastructure/gormstore/automation"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 	"github.com/dujiao-next/internal/queue"
@@ -91,6 +94,20 @@ func (s *Store) NewLifecycle(
 func (l *Lifecycle) DeliverUpstreamOrder(orderID uint, fulfillment *procurementcontract.Fulfillment, now time.Time) (bool, error) {
 	delivered := false
 	err := l.db.Transaction(func(tx *gorm.DB) error {
+		var probe lifecycleOrderRecord
+		if err := tx.Select("id", "parent_id").First(&probe, orderID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		rootID := probe.ID
+		if probe.ParentID != nil && *probe.ParentID > 0 {
+			rootID = *probe.ParentID
+		}
+		if _, err := lockFixedPaymentDeliveryInProcurementTx(tx, rootID); err != nil {
+			return err
+		}
 		// 先锁订单再复核状态（与退款的加锁顺序一致）：退款先提交时不能再交付，也不能覆盖退款状态。
 		var order lifecycleOrderRecord
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, orderID).Error; err != nil {
@@ -164,6 +181,9 @@ func (l *Lifecycle) SyncParentStatus(parentID uint, now time.Time) (string, erro
 
 func (l *Lifecycle) EnqueueStatusEmail(orderID uint, status string) (bool, error) {
 	if l.queue == nil || orderID == 0 {
+		return true, nil
+	}
+	if l.isDurablePaymentOrder(orderID) {
 		return true, nil
 	}
 	if l.settings != nil {
@@ -249,4 +269,87 @@ func calculateParentStatus(children []lifecycleOrderRecord, currentStatus string
 		return constants.OrderStatusPendingPayment
 	}
 	return currentStatus
+}
+
+func (l *Lifecycle) isDurablePaymentOrder(orderID uint) bool {
+	if l == nil || l.db == nil || !l.db.Migrator().HasTable(&paymentdomain.Payment{}) {
+		return false
+	}
+	var ord lifecycleOrderRecord
+	if err := l.db.Select("id", "parent_id").First(&ord, orderID).Error; err != nil {
+		return false
+	}
+	rootID := ord.ID
+	if ord.ParentID != nil && *ord.ParentID > 0 {
+		rootID = *ord.ParentID
+	}
+	var cnt int64
+	if err := l.db.Model(&paymentdomain.Payment{}).
+		Where("order_id = ? AND requires_chain_verification = ? AND status = ?", rootID, true, constants.PaymentStatusSuccess).
+		Count(&cnt).Error; err != nil {
+		return false
+	}
+	return cnt > 0
+}
+
+func lockFixedPaymentDeliveryInProcurementTx(tx *gorm.DB, rootID uint) (bool, error) {
+	if !tx.Migrator().HasTable(&paymentdomain.Payment{}) || !tx.Migrator().HasTable(&paymentdomain.EventConsumption{}) {
+		return false, nil
+	}
+	var fixed, consumed int64
+	if err := tx.Model(&paymentdomain.Payment{}).
+		Where("order_id = ? AND requires_chain_verification = ? AND status = ?", rootID, true, constants.PaymentStatusSuccess).
+		Count(&fixed).Error; err != nil {
+		return false, err
+	}
+	if err := tx.Model(&paymentdomain.EventConsumption{}).
+		Where("order_id = ?", rootID).Count(&consumed).Error; err != nil {
+		return false, err
+	}
+	if fixed == 0 && consumed == 0 {
+		return false, nil
+	}
+	if err := automation.LockOpen(tx, 0); err != nil {
+		return true, err
+	}
+	invalid := errors.New("fixed payment delivery authorization invalid")
+	if fixed != 1 || consumed != 1 {
+		return true, invalid
+	}
+	var root orderdomain.Order
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Items").Preload("Children.Items").First(&root, rootID).Error; err != nil {
+		return true, err
+	}
+	if root.ParentID != nil || root.PaidAt == nil || root.DeletedAt != nil || root.CanceledAt != nil || !root.RefundedAmount.Decimal.IsZero() || root.Status == constants.OrderStatusCanceled {
+		return true, invalid
+	}
+	for i := range root.Children {
+		var child orderdomain.Order
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Items").First(&child, root.Children[i].ID).Error; err != nil {
+			return true, err
+		}
+		if child.DeletedAt != nil || child.CanceledAt != nil || !child.RefundedAmount.Decimal.IsZero() {
+			return true, invalid
+		}
+		root.Children[i] = child
+	}
+	var event paymentdomain.EventConsumption
+	if err := tx.Where("order_id = ?", rootID).First(&event).Error; err != nil {
+		return true, err
+	}
+	var payment paymentdomain.Payment
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&payment, event.PaymentID).Error; err != nil {
+		return true, err
+	}
+	if payment.OrderID != root.ID || !payment.RequiresChainVerification || payment.Status != constants.PaymentStatusSuccess || payment.PaidAt == nil || payment.DeletedAt != nil || payment.SupersededAt != nil || payment.SettlementBasis != paymentdomain.OrderBasis(payment, root) {
+		return true, invalid
+	}
+	var allocation paymentdomain.Allocation
+	if err := tx.First(&allocation, event.AllocationID).Error; err != nil {
+		return true, err
+	}
+	if allocation.PaymentID != payment.ID || allocation.OrderID != root.ID || allocation.Snapshot != paymentdomain.SettlementSnapshot(payment, root) {
+		return true, invalid
+	}
+	return true, nil
 }

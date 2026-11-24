@@ -227,6 +227,7 @@ type Dependencies struct {
 	OrderService       Orders
 	PaymentService     Payments
 	PaymentStore       PaymentStoresitory
+	SupplyPool         SupplyPoolStockProvider
 }
 
 type Handler struct {

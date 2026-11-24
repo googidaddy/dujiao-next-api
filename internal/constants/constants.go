@@ -393,6 +393,8 @@ const (
 	TaskResellerConfirmLedger       = "reseller:confirm_ledger"
 	TaskProcurementSubmit           = "procurement:submit"
 	TaskProcurementPollStatus       = "procurement:poll_status"
+	TaskSupplyPoolLegSubmit         = "supplypool:leg_submit"
+	TaskSupplyPoolLegPoll           = "supplypool:leg_poll"
 	TaskPaymentChainVerify          = "payment:chain_verify"
 	TaskPaymentCandidateSync        = "payment:candidate_sync"
 	TaskProcurementSyncAccepted     = "procurement:sync_accepted"

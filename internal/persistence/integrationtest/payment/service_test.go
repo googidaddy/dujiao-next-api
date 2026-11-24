@@ -381,34 +381,43 @@ func TestPaymentEffectsSurviveRealDBRestartAndLostAcknowledgment(t *testing.T) {
 }
 
 func TestSettlementRequiresPriorMerchantAllocationAndSupportedDelivery(t *testing.T) {
-	for _, kind := range []string{"before_allocation", "upstream"} {
-		t.Run(kind, func(t *testing.T) {
-			db := openDB(t, filepath.Join(t.TempDir(), "merchant.db"))
-			p, o := seed(t, db, 1, 1)
-			if kind == "before_allocation" {
-				must(t, db.Model(&pd.Allocation{}).Where("payment_id = ?", p.ID).Update("created_at", time.Now()).Error)
-			} else {
-				must(t, db.Model(&od.OrderItem{}).Where("order_id = ?", o.ID).Update("fulfillment_type", constants.FulfillmentTypeUpstream).Error)
-				must(t, db.Preload("Items").First(&o, o.ID).Error)
-				p.SettlementBasis = pd.OrderBasis(p, o)
-				must(t, db.Save(&p).Error)
-				must(t, db.Model(&pd.Allocation{}).Where("payment_id = ?", p.ID).Update("snapshot", pd.SettlementSnapshot(p, o)).Error)
-			}
-			e := evidence(t, db, p, "1", "hash")
-			svc, _, _ := services(db, &verifier{})
-			must(t, svc.Run(context.Background()))
-			assertUnpaid(t, db, p.ID)
-			e = pd.CandidateEvidence{ID: e.ID}
-			must(t, db.First(&e).Error)
-			want := "before_merchant_allocation"
-			if kind == "upstream" {
-				want = "upstream_delivery_not_ready"
-			}
-			if e.CheckCode != want {
-				t.Fatalf("code=%s want=%s", e.CheckCode, want)
-			}
-		})
-	}
+	t.Run("before_allocation", func(t *testing.T) {
+		db := openDB(t, filepath.Join(t.TempDir(), "merchant.db"))
+		p, _ := seed(t, db, 1, 1)
+		must(t, db.Model(&pd.Allocation{}).Where("payment_id = ?", p.ID).Update("created_at", time.Now()).Error)
+		e := evidence(t, db, p, "1", "hash")
+		svc, _, _ := services(db, &verifier{})
+		must(t, svc.Run(context.Background()))
+		assertUnpaid(t, db, p.ID)
+		e = pd.CandidateEvidence{ID: e.ID}
+		must(t, db.First(&e).Error)
+		if e.CheckCode != "before_merchant_allocation" {
+			t.Fatalf("code=%s want=before_merchant_allocation", e.CheckCode)
+		}
+	})
+
+	t.Run("upstream_enqueues_durable_procure_effect", func(t *testing.T) {
+		db := openDB(t, filepath.Join(t.TempDir(), "merchant_upstream.db"))
+		p, o := seed(t, db, 1, 1)
+		must(t, db.Model(&od.OrderItem{}).Where("order_id = ?", o.ID).Update("fulfillment_type", constants.FulfillmentTypeUpstream).Error)
+		must(t, db.Preload("Items").First(&o, o.ID).Error)
+		p.SettlementBasis = pd.OrderBasis(p, o)
+		must(t, db.Save(&p).Error)
+		must(t, db.Model(&pd.Allocation{}).Where("payment_id = ?", p.ID).Update("snapshot", pd.SettlementSnapshot(p, o)).Error)
+		e := evidence(t, db, p, "1", "hash")
+		svc, _, _ := services(db, &verifier{})
+		must(t, svc.Run(context.Background()))
+		e = pd.CandidateEvidence{ID: e.ID}
+		must(t, db.First(&e).Error)
+		if e.CheckState != "settled" || e.CheckCode != "independent_settlement" {
+			t.Fatalf("state=%s code=%s want settled/independent_settlement", e.CheckState, e.CheckCode)
+		}
+		var effCount int64
+		must(t, db.Model(&pd.PaymentEffect{}).Where("payment_id = ? AND order_id = ? AND kind = ?", p.ID, o.ID, "upstream_procure").Count(&effCount).Error)
+		if effCount != 1 {
+			t.Fatalf("expected 1 upstream_procure payment effect, got %d", effCount)
+		}
+	})
 }
 func TestAllocationCompetingPaymentClaims(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "merchant.db"))

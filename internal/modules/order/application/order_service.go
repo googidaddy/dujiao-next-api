@@ -1,6 +1,7 @@
 package application
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -51,6 +52,7 @@ type OrderService struct {
 	resellerAccounting      resellerAccountingTransactions
 	riskControlSvc          orderriskcontract.Controller
 	productMappingService   upstreamStockEnsurer
+	supplyPoolService       supplyPoolOrderChecker
 	expireMinutes           int
 }
 
@@ -83,6 +85,11 @@ type upstreamStockEnsurer interface {
 	EnsureUpstreamStockForOrder(localSKUID uint, quantity int) error
 }
 
+// supplyPoolOrderChecker 是下单校验依赖的最小智能供货池预检端口。
+type supplyPoolOrderChecker interface {
+	CheckOrderEligibility(ctx context.Context, localSKUID uint, quantity int, buyerUnitPrice decimal.Decimal) (pooled bool, err error)
+}
+
 // OrderServiceOptions 订单服务构造参数
 type OrderServiceOptions struct {
 	OrderStore              ordercontract.Store
@@ -112,6 +119,14 @@ func (s *OrderService) SetProductMappingService(svc upstreamStockEnsurer) {
 		return
 	}
 	s.productMappingService = svc
+}
+
+// SetSupplyPoolService 注入智能供货池服务（用于池化 SKU 库存与整单毛利守卫预检）。
+func (s *OrderService) SetSupplyPoolService(svc supplyPoolOrderChecker) {
+	if s == nil {
+		return
+	}
+	s.supplyPoolService = svc
 }
 
 // NewOrderService 创建订单服务

@@ -26,26 +26,31 @@ func TestFixedCashierRequiresConsistentPersistedObligations(t *testing.T) {
 	if err := ValidateFixedOrder(&valid); err != nil {
 		t.Fatal(err)
 	}
+	validUpstream := splitOrder()
+	validUpstream.Children[0].Items[0].FulfillmentType = constants.FulfillmentTypeUpstream
+	if err := ValidateFixedOrder(&validUpstream); err != nil {
+		t.Fatalf("upstream order should be eligible for fixed cashier: %v", err)
+	}
 	cases := map[string]func(*od.Order){
-		"guest":            func(o *od.Order) { o.UserID = 0 },
-		"empty_leaf":       func(o *od.Order) { o.Children[0].Items = nil },
-		"mixed_root_items": func(o *od.Order) { o.Items = o.Children[0].Items },
-		"wrong_parent":     func(o *od.Order) { id := uint(9); o.Children[0].ParentID = &id },
-		"wrong_owner":      func(o *od.Order) { o.Children[0].UserID = 9 },
-		"wrong_tenant":     func(o *od.Order) { id := uint(9); o.Children[0].ResellerID = &id },
-		"wrong_currency":   func(o *od.Order) { o.Children[0].Currency = "USD" },
-		"wrong_total":      func(o *od.Order) { o.Children[0].TotalAmount = money.FromDecimal(decimal.NewFromInt(49)) },
-		"duplicate_order":  func(o *od.Order) { o.Children[1].ID = o.Children[0].ID },
-		"nested":           func(o *od.Order) { o.Children[0].Children = []od.Order{{ID: 4}} },
-		"foreign_item":     func(o *od.Order) { o.Children[0].Items[0].OrderID = 9 },
-		"duplicate_item":   func(o *od.Order) { o.Children[1].Items[0].ID = o.Children[0].Items[0].ID },
-		"upstream":         func(o *od.Order) { o.Children[0].Items[0].FulfillmentType = "upstream" },
-		"zero_quantity":    func(o *od.Order) { o.Children[0].Items[0].Quantity = 0 },
-		"no_sku":           func(o *od.Order) { o.Children[0].Items[0].SKUID = 0 },
-		"paid_child":       func(o *od.Order) { o.Children[0].Status = constants.OrderStatusPaid },
-		"expired_child":    func(o *od.Order) { past := time.Now().Add(-time.Second); o.Children[0].ExpiresAt = &past },
-		"missing_expiry":   func(o *od.Order) { o.ExpiresAt = nil },
-		"refund":           func(o *od.Order) { o.Children[0].RefundedAmount = money.FromDecimal(decimal.NewFromInt(1)) },
+		"guest":               func(o *od.Order) { o.UserID = 0 },
+		"empty_leaf":          func(o *od.Order) { o.Children[0].Items = nil },
+		"mixed_root_items":    func(o *od.Order) { o.Items = o.Children[0].Items },
+		"wrong_parent":        func(o *od.Order) { id := uint(9); o.Children[0].ParentID = &id },
+		"wrong_owner":         func(o *od.Order) { o.Children[0].UserID = 9 },
+		"wrong_tenant":        func(o *od.Order) { id := uint(9); o.Children[0].ResellerID = &id },
+		"wrong_currency":      func(o *od.Order) { o.Currency = "USD" },
+		"wrong_total":         func(o *od.Order) { o.Children[0].TotalAmount = money.FromDecimal(decimal.NewFromInt(49)) },
+		"duplicate_order":     func(o *od.Order) { o.Children[1].ID = o.Children[0].ID },
+		"nested":              func(o *od.Order) { o.Children[0].Children = []od.Order{{ID: 4}} },
+		"foreign_item":        func(o *od.Order) { o.Children[0].Items[0].OrderID = 9 },
+		"duplicate_item":      func(o *od.Order) { o.Children[1].Items[0].ID = o.Children[0].Items[0].ID },
+		"unknown_fulfillment": func(o *od.Order) { o.Children[0].Items[0].FulfillmentType = "unknown_type" },
+		"zero_quantity":       func(o *od.Order) { o.Children[0].Items[0].Quantity = 0 },
+		"no_sku":              func(o *od.Order) { o.Children[0].Items[0].SKUID = 0 },
+		"paid_child":          func(o *od.Order) { o.Children[0].Status = constants.OrderStatusPaid },
+		"expired_child":       func(o *od.Order) { past := time.Now().Add(-time.Second); o.Children[0].ExpiresAt = &past },
+		"missing_expiry":      func(o *od.Order) { o.ExpiresAt = nil },
+		"refund":              func(o *od.Order) { o.Children[0].RefundedAmount = money.FromDecimal(decimal.NewFromInt(1)) },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {

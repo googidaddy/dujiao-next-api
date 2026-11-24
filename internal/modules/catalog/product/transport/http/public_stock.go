@@ -9,6 +9,7 @@ import (
 
 	"github.com/dujiao-next/internal/constants"
 	domaincatalog "github.com/dujiao-next/internal/modules/catalog"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 )
 
 func (h *PublicHandler) decorateProductStock(product *productdomain.Product, item *publicProductView) {
@@ -30,6 +31,18 @@ func (h *PublicHandler) decorateProductStock(product *productdomain.Product, ite
 	fulfillmentType := strings.TrimSpace(product.FulfillmentType)
 	if fulfillmentType == "" {
 		fulfillmentType = constants.FulfillmentTypeManual
+	}
+
+	// 智能供货池混合履约覆盖：仅覆盖已池化 SKU，未入池 SKU 保持各自原生库存
+	if h.supplyPool != nil && len(item.Product.SKUs) > 0 {
+		skuIDs := make([]uint, 0, len(item.Product.SKUs))
+		for _, sku := range item.Product.SKUs {
+			skuIDs = append(skuIDs, sku.ID)
+		}
+		if overlays, err := h.supplyPool.ResolveStockForRetail(skuIDs); err == nil && len(overlays) > 0 {
+			h.decorateHybridPooledStock(product, item, fulfillmentType, overlays)
+			return
+		}
 	}
 
 	// upstream 类型：根据 SKU 映射中的上游库存判断
@@ -196,5 +209,89 @@ func (h *PublicHandler) decorateUpstreamStock(product *productdomain.Product, it
 	}
 
 	item.StockStatus = domaincatalog.StorefrontStockPolicy().Status(int64(totalStock))
+	item.IsSoldOut = item.StockStatus == constants.ProductStockStatusOutOfStock
+}
+
+func (h *PublicHandler) decorateHybridPooledStock(
+	product *productdomain.Product,
+	item *publicProductView,
+	fulfillmentType string,
+	overlays map[uint]supplypoolcontract.StockSnapshot,
+) {
+	displayType := fulfillmentType
+	if displayType == constants.FulfillmentTypeUpstream {
+		if len(product.ManualFormSchemaJSON) > 0 {
+			displayType = constants.FulfillmentTypeManual
+		} else {
+			displayType = constants.FulfillmentTypeAuto
+		}
+		item.Product.FulfillmentType = displayType
+	}
+
+	hasUnlimited := false
+	totalAvailable := int64(0)
+	hasActiveSKU := false
+
+	for i := range item.Product.SKUs {
+		sku := &item.Product.SKUs[i]
+		if !sku.IsActive {
+			continue
+		}
+		hasActiveSKU = true
+		if snap, ok := overlays[sku.ID]; ok && snap.Pooled {
+			if snap.Unlimited {
+				sku.UpstreamStock = -1
+				sku.AutoStockAvailable = -1
+				sku.ManualStockTotal = constants.ManualStockUnlimited
+				hasUnlimited = true
+			} else {
+				avail := snap.Available
+				if avail < 0 {
+					avail = 0
+				}
+				sku.UpstreamStock = int(avail)
+				sku.AutoStockAvailable = avail
+				sku.ManualStockTotal = int(avail)
+				totalAvailable += avail
+			}
+			continue
+		}
+		// 非池化 SKU 保持原生库存语义
+		if displayType == constants.FulfillmentTypeManual {
+			if sku.ManualStockTotal == constants.ManualStockUnlimited {
+				hasUnlimited = true
+			} else if sku.ManualStockTotal > 0 {
+				totalAvailable += int64(sku.ManualStockTotal)
+			}
+		} else {
+			if sku.AutoStockAvailable < 0 {
+				hasUnlimited = true
+			} else if sku.AutoStockAvailable > 0 {
+				totalAvailable += sku.AutoStockAvailable
+			}
+		}
+	}
+
+	if !hasActiveSKU {
+		item.StockStatus = constants.ProductStockStatusOutOfStock
+		item.IsSoldOut = true
+		return
+	}
+	if hasUnlimited {
+		if displayType == constants.FulfillmentTypeManual {
+			item.ManualStockAvailable = constants.ManualStockUnlimited
+		} else {
+			item.AutoStockAvailable = -1
+		}
+		item.StockStatus = constants.ProductStockStatusUnlimited
+		item.IsSoldOut = false
+		return
+	}
+	if displayType == constants.FulfillmentTypeManual {
+		item.ManualStockAvailable = int(totalAvailable)
+	} else {
+		item.AutoStockAvailable = totalAvailable
+	}
+	item.StockStatus = domaincatalog.StorefrontStockPolicy().Status(totalAvailable)
 	item.IsSoldOut = item.StockStatus == constants.ProductStockStatusOutOfStock
 }

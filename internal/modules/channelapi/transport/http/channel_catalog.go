@@ -13,6 +13,7 @@ import (
 	"github.com/dujiao-next/internal/logger"
 	domaincatalog "github.com/dujiao-next/internal/modules/catalog"
 	memberlevelapp "github.com/dujiao-next/internal/modules/memberlevel/application"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/money"
@@ -502,7 +503,11 @@ func normalizeChannelMinPurchaseQuantity(value int) int {
 	return value
 }
 
-// applyUpstreamMappings 一次性完成 upstream 映射商品的处理：
+type SupplyPoolStockProvider interface {
+	ResolveStockForRetail(localSKUIDs []uint) (map[uint]supplypoolcontract.StockSnapshot, error)
+}
+
+// applyUpstreamMappings 一次性完成 upstream 映射商品及智能供货池混合履约商品的库存回写：
 //  1. 批量解析每个映射商品的真实交付类型（auto / manual）；
 //  2. 批量拉取 SKU 映射，并将上游库存写回 Product/SKU 的本地库存字段，
 //     使下游共享库存策略无需感知 upstream 即可正确工作。
@@ -523,6 +528,7 @@ func (h *Handler) applyUpstreamMappings(products []productdomain.Product) map[ui
 		}
 	}
 	if len(mappedIDs) == 0 {
+		h.applySupplyPoolRetailStock(products, ftMap)
 		return ftMap
 	}
 
@@ -621,7 +627,84 @@ func (h *Handler) applyUpstreamMappings(products []productdomain.Product) map[ui
 		}
 	}
 
+	h.applySupplyPoolRetailStock(products, ftMap)
 	return ftMap
+}
+
+func (h *Handler) applySupplyPoolRetailStock(products []productdomain.Product, ftMap map[uint]string) {
+	if h == nil || h.SupplyPool == nil || len(products) == 0 {
+		return
+	}
+	var allSKUIDs []uint
+	for i := range products {
+		for j := range products[i].SKUs {
+			allSKUIDs = append(allSKUIDs, products[i].SKUs[j].ID)
+		}
+	}
+	if len(allSKUIDs) == 0 {
+		return
+	}
+	overlays, err := h.SupplyPool.ResolveStockForRetail(allSKUIDs)
+	if err != nil || len(overlays) == 0 {
+		return
+	}
+	for i := range products {
+		p := &products[i]
+		productHasPool := false
+		for j := range p.SKUs {
+			if snap, ok := overlays[p.SKUs[j].ID]; ok && snap.Pooled {
+				productHasPool = true
+				break
+			}
+		}
+		if !productHasPool {
+			continue
+		}
+		displayType := p.FulfillmentType
+		if eft, ok := ftMap[p.ID]; ok {
+			displayType = eft
+		} else if displayType == constants.FulfillmentTypeUpstream {
+			if len(p.ManualFormSchemaJSON) > 0 {
+				displayType = constants.FulfillmentTypeManual
+			} else {
+				displayType = constants.FulfillmentTypeAuto
+			}
+			ftMap[p.ID] = displayType
+		}
+		hasUnlimited := false
+		totalStock := int64(0)
+		for j := range p.SKUs {
+			sku := &p.SKUs[j]
+			if !sku.IsActive {
+				continue
+			}
+			if snap, ok := overlays[sku.ID]; ok && snap.Pooled {
+				if snap.Unlimited {
+					writeSKUStock(sku, displayType, -1)
+					hasUnlimited = true
+				} else {
+					avail := int(snap.Available)
+					if avail < 0 {
+						avail = 0
+					}
+					writeSKUStock(sku, displayType, avail)
+					totalStock += int64(avail)
+				}
+				continue
+			}
+			cnt := domaincatalog.StockQuantity(displayType, sku.AutoStockAvailable, sku.ManualStockTotal)
+			if cnt < 0 {
+				hasUnlimited = true
+			} else if cnt > 0 {
+				totalStock += cnt
+			}
+		}
+		if hasUnlimited {
+			writeProductStock(p, displayType, -1)
+		} else {
+			writeProductStock(p, displayType, int(totalStock))
+		}
+	}
 }
 
 // writeProductStock 按 displayType 把库存值写回 Product 的对应字段。stock<0 表示无限。

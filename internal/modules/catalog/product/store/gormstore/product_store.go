@@ -94,17 +94,27 @@ func (r *ProductStore) List(filter productcontract.ListFilter) ([]productdomain.
 	}
 
 	if filter.UpdatedAfter != nil {
-		// 库存变化落在 SKU（人工库存预占/售出）与卡密行上，不会改动商品行本身；
+		// 库存变化落在 SKU（人工库存预占/售出）、卡密行及智能供货池源上，不会改动商品行本身；
 		// 下游增量同步依赖此过滤，需一并纳入，否则库存变化要等每日全量同步才可见。
 		after := *filter.UpdatedAfter
-		query = query.Where("(products.updated_at > ? OR "+
-			"EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.updated_at > ?) OR "+
-			"EXISTS (SELECT 1 FROM card_secrets cs WHERE cs.product_id = products.id AND cs.updated_at > ?))",
-			after, after, after)
+		if r.db != nil && r.db.Migrator().HasTable("supply_pool_skus") && r.db.Migrator().HasTable("supply_pool_sources") {
+			query = query.Where("(products.updated_at > ? OR "+
+				"EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.updated_at > ?) OR "+
+				"EXISTS (SELECT 1 FROM card_secrets cs WHERE cs.product_id = products.id AND cs.updated_at > ?) OR "+
+				"EXISTS (SELECT 1 FROM supply_pool_skus sps WHERE sps.product_id = products.id AND sps.updated_at > ?) OR "+
+				"EXISTS (SELECT 1 FROM supply_pool_sources src JOIN supply_pool_skus sps ON sps.id = src.pool_sku_id WHERE sps.product_id = products.id AND src.updated_at > ?))",
+				after, after, after, after, after)
+		} else {
+			query = query.Where("(products.updated_at > ? OR "+
+				"EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.updated_at > ?) OR "+
+				"EXISTS (SELECT 1 FROM card_secrets cs WHERE cs.product_id = products.id AND cs.updated_at > ?))",
+				after, after, after)
+		}
 	}
 
 	stockStatus := strings.ToLower(strings.TrimSpace(filter.StockStatus))
-	query = applyStockStatusFilter(query, stockStatus, filter.LowStockThreshold)
+	hasPoolTables := r.db != nil && r.db.Migrator().HasTable("supply_pool_skus") && r.db.Migrator().HasTable("supply_pool_sources")
+	query = applyStockStatusFilter(query, stockStatus, filter.LowStockThreshold, hasPoolTables)
 	if filter.HasWholesalePrices != nil {
 		expr := gormutil.JSONArrayLengthExpr(r.db, "wholesale_prices")
 		if *filter.HasWholesalePrices {
@@ -128,7 +138,7 @@ func (r *ProductStore) List(filter productcontract.ListFilter) ([]productdomain.
 	return products, total, nil
 }
 
-func applyStockStatusFilter(query *gorm.DB, status string, lowStockThreshold int) *gorm.DB {
+func applyStockStatusFilter(query *gorm.DB, status string, lowStockThreshold int, hasPoolTables bool) *gorm.DB {
 	if query == nil || status == "" {
 		return query
 	}
@@ -141,45 +151,55 @@ func applyStockStatusFilter(query *gorm.DB, status string, lowStockThreshold int
 	const manualUnlimitedSKUExists = "EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.is_active = true AND ps.deleted_at IS NULL AND ps.manual_stock_total = -1)"
 	const manualSKURemaining = "COALESCE((SELECT SUM(CASE WHEN ps.manual_stock_total > 0 THEN ps.manual_stock_total ELSE 0 END) FROM product_skus ps WHERE ps.product_id = products.id AND ps.is_active = true AND ps.deleted_at IS NULL), 0)"
 
-	// auto 库存子查询（可用卡密数）
-	const autoStockCount = "COALESCE((SELECT COUNT(*) FROM card_secrets cs WHERE cs.product_id = products.id AND cs.status = 'available' AND cs.deleted_at IS NULL), 0)"
+	// auto 库存子查询（可用卡密数 + 智能供货池激活库存）
+	autoStockCount := "COALESCE((SELECT COUNT(*) FROM card_secrets cs WHERE cs.product_id = products.id AND cs.status = 'available' AND cs.deleted_at IS NULL), 0)"
+	autoUnlimitedExists := "1 = 0"
+	upstreamUnlimitedExists := "EXISTS (SELECT 1 FROM product_mappings pm JOIN sku_mappings sm ON sm.product_mapping_id = pm.id AND sm.deleted_at IS NULL WHERE pm.local_product_id = products.id AND pm.deleted_at IS NULL AND sm.upstream_stock = -1)"
+	upstreamStockSum := "COALESCE((SELECT SUM(CASE WHEN sm.upstream_stock > 0 THEN sm.upstream_stock ELSE 0 END) FROM product_mappings pm JOIN sku_mappings sm ON sm.product_mapping_id = pm.id AND sm.deleted_at IS NULL WHERE pm.local_product_id = products.id AND pm.deleted_at IS NULL), 0)"
 
-	// upstream 库存子查询（通过 product_mappings + sku_mappings）
-	const upstreamUnlimitedExists = "EXISTS (SELECT 1 FROM product_mappings pm JOIN sku_mappings sm ON sm.product_mapping_id = pm.id AND sm.deleted_at IS NULL WHERE pm.local_product_id = products.id AND pm.deleted_at IS NULL AND sm.upstream_stock = -1)"
-	const upstreamStockSum = "COALESCE((SELECT SUM(CASE WHEN sm.upstream_stock > 0 THEN sm.upstream_stock ELSE 0 END) FROM product_mappings pm JOIN sku_mappings sm ON sm.product_mapping_id = pm.id AND sm.deleted_at IS NULL WHERE pm.local_product_id = products.id AND pm.deleted_at IS NULL), 0)"
+	if hasPoolTables {
+		const poolUnlimitedExists = "EXISTS (SELECT 1 FROM supply_pool_skus sps JOIN supply_pool_sources src ON src.pool_sku_id = sps.id AND src.deleted_at IS NULL WHERE sps.product_id = products.id AND sps.enabled = true AND sps.deleted_at IS NULL AND src.enabled = true AND src.upstream_is_active = true AND src.upstream_stock = -1)"
+		const poolStockSum = "COALESCE((SELECT SUM(CASE WHEN src.upstream_stock > 0 THEN src.upstream_stock ELSE 0 END) FROM supply_pool_skus sps JOIN supply_pool_sources src ON src.pool_sku_id = sps.id AND src.deleted_at IS NULL WHERE sps.product_id = products.id AND sps.enabled = true AND sps.deleted_at IS NULL AND src.enabled = true AND src.upstream_is_active = true), 0)"
+		autoStockCount = "(" + autoStockCount + " + " + poolStockSum + ")"
+		autoUnlimitedExists = poolUnlimitedExists
+		upstreamUnlimitedExists = "((" + upstreamUnlimitedExists + ") OR (" + poolUnlimitedExists + "))"
+		upstreamStockSum = "(" + upstreamStockSum + " + " + poolStockSum + ")"
+	}
 
 	switch status {
 	case "low":
-		// manual: 非无限且剩余 <= 0 | auto: 可用卡密位于 [0, 低库存阈值] | upstream: 非无限且库存和 = 0
+		// manual: 非无限且剩余 <= 0 | auto: 非无限且可用库存位于 [0, 低库存阈值] | upstream: 非无限且库存和 = 0
 		condition := fmt.Sprintf("("+
 			"(fulfillment_type = 'manual' AND (((%s) AND NOT (%s) AND (%s) <= 0) OR (NOT (%s) AND manual_stock_total = 0)))"+
-			" OR (fulfillment_type = 'auto' AND (%s) >= 0 AND (%s) <= ?)"+
+			" OR (fulfillment_type = 'auto' AND NOT (%s) AND (%s) >= 0 AND (%s) <= ?)"+
 			" OR (fulfillment_type = 'upstream' AND NOT (%s) AND (%s) = 0)"+
 			")",
 			manualActiveSKUExists, manualUnlimitedSKUExists, manualSKURemaining, manualActiveSKUExists,
-			autoStockCount, autoStockCount,
+			autoUnlimitedExists, autoStockCount, autoStockCount,
 			upstreamUnlimitedExists, upstreamStockSum,
 		)
 		return query.Where(condition, lowStockThreshold)
 	case "normal":
-		// manual: 非无限且剩余 > 0 | auto: 可用卡密 > 低库存阈值 | upstream: 非无限且库存和 > 0
+		// manual: 非无限且剩余 > 0 | auto: 非无限且可用库存 > 低库存阈值 | upstream: 非无限且库存和 > 0
 		condition := fmt.Sprintf("("+
 			"(fulfillment_type = 'manual' AND (((%s) AND NOT (%s) AND (%s) > 0) OR (NOT (%s) AND manual_stock_total > 0)))"+
-			" OR (fulfillment_type = 'auto' AND (%s) > ?)"+
+			" OR (fulfillment_type = 'auto' AND NOT (%s) AND (%s) > ?)"+
 			" OR (fulfillment_type = 'upstream' AND NOT (%s) AND (%s) > 0)"+
 			")",
 			manualActiveSKUExists, manualUnlimitedSKUExists, manualSKURemaining, manualActiveSKUExists,
-			autoStockCount,
+			autoUnlimitedExists, autoStockCount,
 			upstreamUnlimitedExists, upstreamStockSum,
 		)
 		return query.Where(condition, lowStockThreshold)
 	case "unlimited":
-		// manual: 有无限 SKU | upstream: 有无限库存的映射
+		// manual: 有无限 SKU | auto: 供货池有无限库存 | upstream: 有无限库存的映射或供货池
 		condition := fmt.Sprintf("("+
 			"(fulfillment_type = 'manual' AND ((%s) OR (NOT (%s) AND manual_stock_total = -1)))"+
+			" OR (fulfillment_type = 'auto' AND (%s))"+
 			" OR (fulfillment_type = 'upstream' AND (%s))"+
 			")",
 			manualUnlimitedSKUExists, manualActiveSKUExists,
+			autoUnlimitedExists,
 			upstreamUnlimitedExists,
 		)
 		return query.Where(condition)

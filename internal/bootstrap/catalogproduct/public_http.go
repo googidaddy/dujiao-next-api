@@ -7,6 +7,7 @@ import (
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 	promotioncontract "github.com/dujiao-next/internal/modules/promotion/contract"
 	reseller "github.com/dujiao-next/internal/modules/reseller/contract"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 )
 
 // PublicHTTPDependencies 是公开 Product HTTP 入口的显式装配依赖。
@@ -19,6 +20,7 @@ type PublicHTTPDependencies struct {
 	Mappings     producthttp.LocalProductMappingReader
 	SKUMappings  producthttp.SKUMappingLookup
 	RelatedPosts producthttp.RelatedPostReader
+	SupplyPool   supplypoolcontract.StockOverlayProvider
 }
 
 // publicProductAdapter 将 Product 查询服务和租户隐藏策略组合成公开查询端口。
@@ -52,7 +54,7 @@ func NewPublicHTTP(dependencies PublicHTTPDependencies) *producthttp.PublicHandl
 	if dependencies.Promotions != nil {
 		promotions = promotionapp.NewService(dependencies.Promotions)
 	}
-	return producthttp.NewPublicHandler(
+	h := producthttp.NewPublicHandler(
 		publicProductAdapter{products: dependencies.Products, hidden: dependencies.Hidden},
 		dependencies.Pricer,
 		promotions,
@@ -61,4 +63,6 @@ func NewPublicHTTP(dependencies PublicHTTPDependencies) *producthttp.PublicHandl
 		dependencies.SKUMappings,
 		dependencies.RelatedPosts,
 	)
+	h.SetSupplyPool(dependencies.SupplyPool)
+	return h
 }

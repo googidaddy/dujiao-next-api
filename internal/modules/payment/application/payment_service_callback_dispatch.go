@@ -465,6 +465,23 @@ func (s *PaymentService) HandlePaymentEffect(ctx context.Context, effect payment
 			return false, ErrQueueUnavailable
 		}
 		return false, queue.EnqueueVerifiedOrderAutoFulfill(order.ID)
+	case "upstream_procure":
+		if !order.RefundedAmount.Decimal.IsZero() || order.Status == constants.OrderStatusCanceled || order.Status == constants.OrderStatusRefunded || order.Status == constants.OrderStatusPartiallyRefunded {
+			return false, paymentcontract.ErrEffectPermanent
+		}
+		if order.Status == constants.OrderStatusDelivered || order.Status == constants.OrderStatusCompleted {
+			return true, nil
+		}
+		if s.procurementSvc == nil {
+			return true, nil
+		}
+		if err := admit(ctx); err != nil {
+			return false, err
+		}
+		if err := s.procurementSvc.CreateForOrder(order.ID); err != nil && !errors.Is(err, procurementcontract.ErrExists) {
+			return false, err
+		}
+		return true, nil
 	case "downstream", "delivery_downstream":
 		if s.downstreamCallbackSvc == nil {
 			return true, nil

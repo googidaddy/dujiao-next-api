@@ -191,6 +191,40 @@ func (c *Client) EnqueueProcurementPollStatus(payload ProcurementPollStatusPaylo
 	return err
 }
 
+// EnqueueSupplyPoolLegSubmit 推送供货池分片提交任务
+func (c *Client) EnqueueSupplyPoolLegSubmit(legID uint, delay time.Duration) error {
+	if !c.Enabled() {
+		return nil
+	}
+	if delay < 0 {
+		delay = 0
+	}
+	task, err := NewSupplyPoolLegSubmitTask(SupplyPoolLegPayload{LegID: legID})
+	if err != nil {
+		return err
+	}
+	options := []asynq.Option{asynq.Queue(c.defaultQueue), asynq.MaxRetry(3), asynq.ProcessIn(delay)}
+	_, err = c.client.Enqueue(task, options...)
+	return err
+}
+
+// EnqueueSupplyPoolLegPoll 推送供货池分片状态轮询任务
+func (c *Client) EnqueueSupplyPoolLegPoll(legID uint, delay time.Duration) error {
+	if !c.Enabled() {
+		return nil
+	}
+	if delay < 0 {
+		delay = 0
+	}
+	task, err := NewSupplyPoolLegPollTask(SupplyPoolLegPayload{LegID: legID})
+	if err != nil {
+		return err
+	}
+	options := []asynq.Option{asynq.Queue(c.defaultQueue), asynq.MaxRetry(3), asynq.ProcessIn(delay)}
+	_, err = c.client.Enqueue(task, options...)
+	return err
+}
+
 // EnqueueDownstreamCallback 推送下游回调通知任务
 func (c *Client) EnqueueDownstreamCallback(payload DownstreamCallbackPayload, opts ...asynq.Option) error {
 	if !c.Enabled() {

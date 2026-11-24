@@ -184,17 +184,6 @@ func validateOrder(p pd.Payment, o od.Order, e pd.ChainExpectation) string {
 			return "child_not_payable"
 		}
 	}
-	orders := o.Children
-	if len(orders) == 0 {
-		orders = []od.Order{o}
-	}
-	for _, leaf := range orders {
-		for _, item := range leaf.Items {
-			if item.FulfillmentType == constants.FulfillmentTypeUpstream {
-				return "upstream_delivery_not_ready"
-			}
-		}
-	}
 	return ""
 }
 
@@ -224,6 +213,9 @@ func effects(p pd.Payment, o od.Order, now time.Time) []pd.PaymentEffect {
 		}
 		if auto {
 			add(order.ID, "auto_fulfill")
+		}
+		if upstream {
+			add(order.ID, "upstream_procure")
 		}
 		if !auto && !upstream {
 			add(order.ID, "manual_notice")

@@ -36,6 +36,7 @@ func NewHandler(c *container.Container) *channeltransport.Handler {
 		UserAuthService: identityAdapter{auth: c.UserAuthService}, MemberLevelService: c.MemberLevelService,
 		SettingService: c.SettingService, OrderService: orderAdapter{orders: c.OrderService},
 		PaymentService: paymentAdapter{payments: c.PaymentService}, PaymentStore: c.PaymentStore,
+		SupplyPool: c.SupplyPoolService,
 	})
 }
 

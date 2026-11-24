@@ -276,6 +276,8 @@ func (h *Handler) loadUserPriceBook(userID uint) memberlevelapp.UserPriceBook {
 
 func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, priceBook memberlevelapp.UserPriceBook, memberLevelID uint, fulfillmentTypeMap map[uint]string) upstreamProduct {
 	skus := make([]upstreamSKU, 0, len(p.SKUs))
+	activeSKUIDs := make([]uint, 0, len(p.SKUs))
+	agentUnitPrices := make(map[uint]decimal.Decimal, len(p.SKUs))
 	for _, s := range p.SKUs {
 		if !s.IsActive {
 			continue
@@ -290,18 +292,43 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 			StockQuantity: stockQuantity,
 			IsActive:      s.IsActive,
 		}
+		effectivePrice := s.PriceAmount.Decimal
 		if mp, ok := h.resolveCatalogPrice(priceBook, memberLevelID, p.ID, s.ID, s.PriceAmount.Decimal); ok {
 			si.OriginalPrice = si.PriceAmount
 			si.MemberPrice = money.FromDecimal(mp).StringFixed(2)
 			si.PriceAmount = si.MemberPrice // price_amount 是实际售价（专属价或会员价）
+			effectivePrice = mp
 		}
+		activeSKUIDs = append(activeSKUIDs, s.ID)
+		agentUnitPrices[s.ID] = effectivePrice
 		skus = append(skus, si)
 	}
 
-	// 映射商品返回原始交付类型，非映射商品返回自身交付类型
+	hasPooledSKU := false
+	if h.SupplyPool != nil && len(activeSKUIDs) > 0 {
+		if overlays, err := h.SupplyPool.ResolveStockForAgent(activeSKUIDs, agentUnitPrices); err == nil && len(overlays) > 0 {
+			for i := range skus {
+				snap, ok := overlays[skus[i].ID]
+				if !ok || !snap.Pooled {
+					continue
+				}
+				hasPooledSKU = true
+				avail := snap.Available
+				if snap.Unlimited {
+					avail = -1
+				}
+				skus[i].StockStatus = domaincatalog.UpstreamStockPolicy().Status(avail)
+				skus[i].StockQuantity = int(avail)
+			}
+		}
+	}
+
+	// 映射商品返回原始交付类型，池化无人工表单商品对下游代理暴露为 auto，其余返回自身交付类型
 	effectiveFulfillmentType := p.FulfillmentType
 	if ft, ok := fulfillmentTypeMap[p.ID]; ok {
 		effectiveFulfillmentType = ft
+	} else if hasPooledSKU && len(p.ManualFormSchemaJSON) == 0 {
+		effectiveFulfillmentType = constants.FulfillmentTypeAuto
 	}
 
 	result := upstreamProduct{

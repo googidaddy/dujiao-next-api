@@ -47,7 +47,7 @@ func ValidateFixedOrder(o *od.Order) error {
 		}
 		for _, item := range current.Items {
 			if item.ID == 0 || seenItems[item.ID] || item.OrderID != current.ID || item.ProductID == 0 || item.SKUID == 0 || item.Quantity <= 0 || item.DeletedAt != nil ||
-				(item.FulfillmentType != constants.FulfillmentTypeAuto && item.FulfillmentType != constants.FulfillmentTypeManual) {
+				(item.FulfillmentType != constants.FulfillmentTypeAuto && item.FulfillmentType != constants.FulfillmentTypeManual && item.FulfillmentType != constants.FulfillmentTypeUpstream) {
 				return ErrCashierIneligible
 			}
 			seenItems[item.ID] = true

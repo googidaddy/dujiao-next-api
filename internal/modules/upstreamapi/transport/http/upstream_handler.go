@@ -24,6 +24,7 @@ import (
 	categorydomain "github.com/dujiao-next/internal/modules/catalog/category/domain"
 
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 
 	"github.com/dujiao-next/internal/shared/jsonmap"
 
@@ -165,6 +166,8 @@ type Dependencies struct {
 	DownstreamRefs    DownstreamOrderReferences
 	Connections       SiteConnections
 	ConnectionSecrets SecretDecrypter
+	SupplyPool        supplypoolcontract.StockOverlayProvider
+	PoolCallbacks     supplypoolcontract.PoolCallbackHandler
 }
 
 type Handler struct {

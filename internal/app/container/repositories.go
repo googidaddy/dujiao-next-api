@@ -31,6 +31,7 @@ import (
 	resellergormstore "github.com/dujiao-next/internal/modules/reseller/infrastructure/gormstore"
 	settingsstore "github.com/dujiao-next/internal/modules/settings/infrastructure/gormstore"
 	siteconnectiongormstore "github.com/dujiao-next/internal/modules/siteconnection/infrastructure/gormstore"
+	supplypoolgormstore "github.com/dujiao-next/internal/modules/supplypool/infrastructure/gormstore"
 	broadcaststore "github.com/dujiao-next/internal/modules/telegram/broadcast/infrastructure/gormstore"
 	walletgormstore "github.com/dujiao-next/internal/modules/wallet/infrastructure/gormstore"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
@@ -74,6 +75,12 @@ func (c *Container) initRepositories() error {
 	c.ProductMappingRepo = mappinggormstore.NewMappingStore(db)
 	c.SKUMappingRepo = mappinggormstore.NewSKUMappingStore(db)
 	c.ProcurementOrderRepo = procurementgormstore.New(db)
+	c.SupplyPoolRepo = supplypoolgormstore.New(db)
+	c.SupplyPoolBridge = supplypoolgormstore.NewBridge(supplypoolgormstore.BridgeOptions{
+		DB:                 db,
+		Queue:              c.QueueClient,
+		DefaultEmailConfig: c.Config.Email,
+	})
 	c.DownstreamOrderRefRepo = downstreamcallbackgormstore.New(db)
 	c.ReconciliationJobRepo = reconciliationgormstore.NewJobStore(db)
 	c.ReconciliationItemRepo = reconciliationgormstore.NewItemStore(db)

@@ -32,6 +32,10 @@ const (
 	TaskProcurementSubmit = constants.TaskProcurementSubmit
 	// TaskProcurementPollStatus 采购状态轮询任务
 	TaskProcurementPollStatus = constants.TaskProcurementPollStatus
+	// TaskSupplyPoolLegSubmit 供货池分片提交任务
+	TaskSupplyPoolLegSubmit = constants.TaskSupplyPoolLegSubmit
+	// TaskSupplyPoolLegPoll 供货池分片轮询任务
+	TaskSupplyPoolLegPoll = constants.TaskSupplyPoolLegPoll
 	// TaskProcurementSyncAccepted 采购单定时巡检任务
 	TaskProcurementSyncAccepted = constants.TaskProcurementSyncAccepted
 	// TaskDownstreamCallback 下游回调通知任务
@@ -210,6 +214,29 @@ func NewProcurementPollStatusTask(payload ProcurementPollStatusPayload) (*asynq.
 		return nil, err
 	}
 	return asynq.NewTask(TaskProcurementPollStatus, body), nil
+}
+
+// SupplyPoolLegPayload 供货池采购分片任务载荷
+type SupplyPoolLegPayload struct {
+	LegID uint `json:"leg_id"`
+}
+
+// NewSupplyPoolLegSubmitTask 创建供货池分片提交任务
+func NewSupplyPoolLegSubmitTask(payload SupplyPoolLegPayload) (*asynq.Task, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return asynq.NewTask(TaskSupplyPoolLegSubmit, body), nil
+}
+
+// NewSupplyPoolLegPollTask 创建供货池分片状态轮询任务
+func NewSupplyPoolLegPollTask(payload SupplyPoolLegPayload) (*asynq.Task, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return asynq.NewTask(TaskSupplyPoolLegPoll, body), nil
 }
 
 // ReconciliationRunPayload 对账执行任务载荷

@@ -137,6 +137,17 @@ func (r *Store) GetStockStats(lowStockThreshold int64) (dashboard.StockStatsRow,
 		skuAvailableMap[item.ProductID][item.SKUID] = item.Total
 	}
 
+	// 叠加智能供货池激活源库存（避免已池化 SKU 因本地卡密为 0 被误统计为缺货）
+	for productID, skuPoolTotals := range r.loadPooledSKUStockByProducts(autoProductIDs, lowStockThreshold) {
+		if skuAvailableMap[productID] == nil {
+			skuAvailableMap[productID] = make(map[uint]int64)
+		}
+		for skuID, poolAvail := range skuPoolTotals {
+			productAvailableMap[productID] += poolAvail
+			skuAvailableMap[productID][skuID] += poolAvail
+		}
+	}
+
 	// 商品级别统计
 	for _, productID := range autoProductIDs {
 		available := productAvailableMap[productID]
@@ -219,6 +230,14 @@ func (r *Store) GetInventoryAlertItems(lowStockThreshold int64) ([]dashboard.Inv
 				autoAvailableMap[row.ProductID] = make(map[uint]int64)
 			}
 			autoAvailableMap[row.ProductID][row.SKUID] = row.Total
+		}
+		for productID, skuPoolTotals := range r.loadPooledSKUStockByProducts(autoProductIDs, lowStockThreshold) {
+			if autoAvailableMap[productID] == nil {
+				autoAvailableMap[productID] = make(map[uint]int64)
+			}
+			for skuID, poolAvail := range skuPoolTotals {
+				autoAvailableMap[productID][skuID] += poolAvail
+			}
 		}
 	}
 
@@ -517,4 +536,47 @@ func resolveDashboardLegacyStockTargetSKUIndex(skus []productdomain.ProductSKU) 
 		}
 	}
 	return firstActiveIdx
+}
+
+func (r *Store) loadPooledSKUStockByProducts(productIDs []uint, lowStockThreshold int64) map[uint]map[uint]int64 {
+	out := make(map[uint]map[uint]int64)
+	if r == nil || r.db == nil || len(productIDs) == 0 {
+		return out
+	}
+	if !r.db.Migrator().HasTable("supply_pool_skus") || !r.db.Migrator().HasTable("supply_pool_sources") {
+		return out
+	}
+	type poolStockRow struct {
+		ProductID    uint  `gorm:"column:product_id"`
+		LocalSKUID   uint  `gorm:"column:local_sku_id"`
+		HasUnlimited int64 `gorm:"column:has_unlimited"`
+		TotalStock   int64 `gorm:"column:total_stock"`
+	}
+	var rows []poolStockRow
+	if err := r.db.Table("supply_pool_skus").
+		Select("supply_pool_skus.product_id, supply_pool_skus.local_sku_id, "+
+			"SUM(CASE WHEN supply_pool_sources.upstream_stock = -1 THEN 1 ELSE 0 END) AS has_unlimited, "+
+			"SUM(CASE WHEN supply_pool_sources.upstream_stock > 0 THEN supply_pool_sources.upstream_stock ELSE 0 END) AS total_stock").
+		Joins("JOIN supply_pool_sources ON supply_pool_sources.pool_sku_id = supply_pool_skus.id AND supply_pool_sources.deleted_at IS NULL").
+		Where("supply_pool_skus.product_id IN ? AND supply_pool_skus.enabled = ? AND supply_pool_skus.deleted_at IS NULL AND supply_pool_sources.enabled = ? AND supply_pool_sources.upstream_is_active = ?",
+			productIDs, true, true, true).
+		Group("supply_pool_skus.product_id, supply_pool_skus.local_sku_id").
+		Scan(&rows).Error; err != nil {
+		return out
+	}
+	unlimitedFloor := lowStockThreshold + 1000
+	if unlimitedFloor < 1000 {
+		unlimitedFloor = 1000
+	}
+	for _, row := range rows {
+		if out[row.ProductID] == nil {
+			out[row.ProductID] = make(map[uint]int64)
+		}
+		if row.HasUnlimited > 0 {
+			out[row.ProductID][row.LocalSKUID] = unlimitedFloor
+		} else if row.TotalStock > 0 {
+			out[row.ProductID][row.LocalSKUID] = row.TotalStock
+		}
+	}
+	return out
 }

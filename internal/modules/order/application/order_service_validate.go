@@ -1,6 +1,8 @@
 package application
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/mail"
 	"strconv"
@@ -18,6 +20,7 @@ import (
 	memberlevelapp "github.com/dujiao-next/internal/modules/memberlevel/application"
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/jsonslice"
 	"github.com/dujiao-next/internal/shared/money"
@@ -228,12 +231,26 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		if fulfillmentType != constants.FulfillmentTypeManual && fulfillmentType != constants.FulfillmentTypeAuto && fulfillmentType != constants.FulfillmentTypeUpstream {
 			return nil, ErrFulfillmentInvalid
 		}
+		pooledSKU := false
+		if s.supplyPoolService != nil {
+			isPooled, poolErr := s.supplyPoolService.CheckOrderEligibility(context.Background(), sku.ID, item.Quantity, unitPriceAmount)
+			if poolErr != nil {
+				if errors.Is(poolErr, supplypoolcontract.ErrStockInsufficient) {
+					return nil, fmt.Errorf("%w: %v", ErrCardSecretInsufficient, poolErr)
+				}
+				return nil, poolErr
+			}
+			if isPooled {
+				pooledSKU = true
+				fulfillmentType = constants.FulfillmentTypeUpstream
+			}
+		}
 		if fulfillmentType == constants.FulfillmentTypeManual &&
 			productdomain.ShouldEnforceManualSKUStock(product, sku) &&
 			productdomain.ManualSKUAvailable(sku) < item.Quantity {
 			return nil, ErrManualStockInsufficient
 		}
-		if fulfillmentType == constants.FulfillmentTypeUpstream && s.productMappingService != nil {
+		if !pooledSKU && fulfillmentType == constants.FulfillmentTypeUpstream && s.productMappingService != nil {
 			if err := s.productMappingService.EnsureUpstreamStockForOrder(sku.ID, item.Quantity); err != nil {
 				return nil, err
 			}

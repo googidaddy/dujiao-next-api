@@ -17,6 +17,7 @@ import (
 
 	contentcontract "github.com/dujiao-next/internal/modules/content/contract"
 	reseller "github.com/dujiao-next/internal/modules/reseller/contract"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 	"github.com/dujiao-next/internal/shared/money"
@@ -71,6 +72,15 @@ type PublicHandler struct {
 	mappings     LocalProductMappingReader
 	skuMappings  SKUMappingLookup
 	relatedPosts RelatedPostReader
+	supplyPool   supplypoolcontract.StockOverlayProvider
+}
+
+// SetSupplyPool 注入智能供货池库存覆盖服务（支持同一聚合商品内混合履约 SKU 库存展示）。
+func (h *PublicHandler) SetSupplyPool(sp supplypoolcontract.StockOverlayProvider) {
+	if h == nil {
+		return
+	}
+	h.supplyPool = sp
 }
 
 // NewPublicHandler 创建公开商品目录 Handler。

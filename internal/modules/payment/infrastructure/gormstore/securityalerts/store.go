@@ -42,7 +42,7 @@ func (s *Store) ObserveSecurity(ctx context.Context, now time.Time) error {
 			{"chain_backlog", tx.Model(&pd.CandidateEvidence{}).Where("check_state IN ? AND received_at < ?", []string{"pending", "checking", "chain_checked", "settling"}, now.Add(-5*time.Minute))},
 			{"intent_stalled", tx.Model(&pd.Payment{}).Where("requires_chain_verification = ? AND status IN ? AND (provider_ref IS NULL OR provider_ref = '') AND created_at < ?", true, []string{"initiated", "pending"}, now.Add(-5*time.Minute))},
 			{"effects_manual", tx.Model(&pd.PaymentEffect{}).Where("state = ?", "manual")},
-			{"effects_stalled", tx.Model(&pd.PaymentEffect{}).Where("state IN ? AND kind IN ? AND created_at < ?", []string{"pending", "working"}, []string{"member_level", "affiliate", "paid_notification", "paid_email", "paid_bot", "downstream", "auto_fulfill", "manual_notice"}, now.Add(-5*time.Minute))},
+			{"effects_stalled", tx.Model(&pd.PaymentEffect{}).Where("state IN ? AND kind IN ? AND created_at < ?", []string{"pending", "working"}, []string{"member_level", "affiliate", "paid_notification", "paid_email", "paid_bot", "downstream", "auto_fulfill", "upstream_procure", "manual_notice"}, now.Add(-5*time.Minute))},
 		}
 		for _, q := range queries {
 			var count int64

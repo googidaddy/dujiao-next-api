@@ -11,6 +11,8 @@ import (
 
 	"github.com/dujiao-next/internal/logger"
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
+	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	upstreamadapter "github.com/dujiao-next/internal/upstream"
 
@@ -106,6 +108,37 @@ func (h *Handler) HandleCallback(c *gin.Context) {
 
 	if payload.DownstreamOrderNo == "" || payload.Status == "" {
 		c.JSON(http.StatusOK, gin.H{"ok": false, "message": "missing required fields"})
+		return
+	}
+
+	// 智能供货池分片回调分流（订单号前缀 SP-）
+	if supplypooldomain.IsSupplyPoolDownstreamOrderNo(payload.DownstreamOrderNo) {
+		if h.PoolCallbacks == nil {
+			c.JSON(http.StatusOK, gin.H{"ok": false, "message": "service not available"})
+			return
+		}
+		var cf *supplypoolcontract.CallbackFulfillment
+		if payload.Fulfillment != nil {
+			cf = &supplypoolcontract.CallbackFulfillment{
+				Type:         payload.Fulfillment.Type,
+				Status:       payload.Fulfillment.Status,
+				Payload:      payload.Fulfillment.Payload,
+				DeliveryData: payload.Fulfillment.DeliveryData,
+				DeliveredAt:  payload.Fulfillment.DeliveredAt,
+			}
+		}
+		upstreamStatus := mapCallbackStatus(payload.Status)
+		if err := h.PoolCallbacks.HandleUpstreamCallback(conn.ID, payload.DownstreamOrderNo, payload.OrderID, upstreamStatus, cf); err != nil {
+			logger.Warnw("upstream_callback_supply_pool_failed",
+				"downstream_order_no", payload.DownstreamOrderNo,
+				"connection_id", conn.ID,
+				"upstream_status", upstreamStatus,
+				"error", err,
+			)
+			c.JSON(http.StatusOK, gin.H{"ok": false, "message": "callback processing failed"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true, "message": "received"})
 		return
 	}
 
