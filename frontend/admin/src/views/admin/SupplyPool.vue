@@ -145,7 +145,7 @@ const handleSyncAll = async () => {
   syncingAll.value = true
   try {
     await adminAPI.syncSupplyPool()
-    notifySuccess(t('admin.supplyPool.messages.synced'))
+    notifySuccess(t('supplyPool.messages.synced'))
     if (selectedProductId.value) {
       await fetchProductOverview(Number(selectedProductId.value))
     }
@@ -160,7 +160,7 @@ const handleSyncSingleSku = async (skuId: number) => {
   syncingSkuId.value = skuId
   try {
     await adminAPI.syncSupplyPool({ local_sku_id: skuId })
-    notifySuccess(t('admin.supplyPool.messages.synced'))
+    notifySuccess(t('supplyPool.messages.synced'))
     await fetchProductOverview()
   } catch (err) {
     reportError(err)
@@ -239,7 +239,7 @@ const submitPolicyForm = async () => {
         agent_stock_ratio: Number(policyForm.agent_stock_ratio),
         apply_price_now: policyForm.apply_price_now,
       })
-      notifySuccess(t('admin.supplyPool.messages.batchSaved', { count: selectedSkuIds.value.length }))
+      notifySuccess(t('supplyPool.messages.batchSaved', { count: selectedSkuIds.value.length }))
     } else if (editingSkuItem.value) {
       await adminAPI.saveSupplyPoolSKUPolicy(editingSkuItem.value.local_sku.id, {
         enabled: policyForm.enabled,
@@ -253,7 +253,7 @@ const submitPolicyForm = async () => {
         agent_stock_ratio: Number(policyForm.agent_stock_ratio),
         apply_price_now: policyForm.apply_price_now,
       })
-      notifySuccess(t('admin.supplyPool.messages.policySaved'))
+      notifySuccess(t('supplyPool.messages.policySaved'))
     }
     showPolicyModal.value = false
     await fetchProductOverview()
@@ -331,7 +331,7 @@ const handleAddCandidate = async (cand: SupplyPoolCandidate, tier: number) => {
       enabled: true,
     })
     cand.already_in_pool = true
-    notifySuccess(t('admin.supplyPool.messages.sourceAdded'))
+    notifySuccess(t('supplyPool.messages.sourceAdded'))
     await refreshActiveSkuItemFromOverview()
   } catch (err) {
     reportError(err)
@@ -343,7 +343,7 @@ const handleAddCandidate = async (cand: SupplyPoolCandidate, tier: number) => {
 const handleUpdateSource = async (src: SupplyPoolSource, tier: number, enabled: boolean) => {
   try {
     await adminAPI.updateSupplyPoolSource(src.id, { tier, enabled })
-    notifySuccess(t('admin.supplyPool.messages.sourceUpdated'))
+    notifySuccess(t('supplyPool.messages.sourceUpdated'))
     await refreshActiveSkuItemFromOverview()
   } catch (err) {
     reportError(err)
@@ -351,11 +351,11 @@ const handleUpdateSource = async (src: SupplyPoolSource, tier: number, enabled: 
 }
 
 const handleRemoveSource = async (src: SupplyPoolSource) => {
-  const confirmed = await confirmAction({ description: t('admin.supplyPool.sourcesModal.removeConfirm') })
+  const confirmed = await confirmAction({ description: t('supplyPool.sourcesModal.removeConfirm') })
   if (!confirmed) return
   try {
     await adminAPI.removeSupplyPoolSource(src.id)
-    notifySuccess(t('admin.supplyPool.messages.sourceRemoved'))
+    notifySuccess(t('supplyPool.messages.sourceRemoved'))
     await refreshActiveSkuItemFromOverview()
     await searchCandidates()
   } catch (err) {
@@ -437,11 +437,11 @@ const planStatusVariant = (status: string) => {
 }
 
 const handleRetryShortage = async (plan: SupplyPoolPlan) => {
-  const confirmed = await confirmAction({ description: t('admin.supplyPool.plans.retryConfirm') })
+  const confirmed = await confirmAction({ description: t('supplyPool.plans.retryConfirm') })
   if (!confirmed) return
   try {
     await adminAPI.retrySupplyPoolShortage(plan.id)
-    notifySuccess(t('admin.supplyPool.messages.retried'))
+    notifySuccess(t('supplyPool.messages.retried'))
     await fetchPlans()
   } catch (err) {
     reportError(err)
@@ -467,7 +467,7 @@ const submitManualFill = async () => {
     await adminAPI.manualFillSupplyPoolShortage(activeShortagePlan.value.id, {
       payload: manualFillPayload.value,
     })
-    notifySuccess(t('admin.supplyPool.messages.manualFilled'))
+    notifySuccess(t('supplyPool.messages.manualFilled'))
     showManualFillModal.value = false
     await fetchPlans()
   } catch (err) {
@@ -494,7 +494,7 @@ const submitPartialDeliver = async () => {
     await adminAPI.partialDeliverSupplyPoolShortage(activeShortagePlan.value.id, {
       remark: partialRemark.value.trim(),
     })
-    notifySuccess(t('admin.supplyPool.messages.partialDelivered'))
+    notifySuccess(t('supplyPool.messages.partialDelivered'))
     showPartialModal.value = false
     await fetchPlans()
   } catch (err) {
@@ -521,20 +521,20 @@ onMounted(() => {
   <div class="space-y-6">
     <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <h1 class="text-2xl font-bold tracking-tight">{{ t('admin.supplyPool.title') }}</h1>
-        <p class="text-sm text-muted-foreground">{{ t('admin.supplyPool.subtitle') }}</p>
+        <h1 class="text-2xl font-bold tracking-tight">{{ t('supplyPool.title') }}</h1>
+        <p class="text-sm text-muted-foreground">{{ t('supplyPool.subtitle') }}</p>
       </div>
       <div class="flex items-center gap-2">
         <Button variant="outline" :disabled="syncingAll" @click="handleSyncAll">
-          {{ t('admin.supplyPool.productSelect.syncAll') }}
+          {{ t('supplyPool.productSelect.syncAll') }}
         </Button>
       </div>
     </div>
 
     <Tabs :model-value="activeTab" @update:model-value="onTabChange">
       <TabsList>
-        <TabsTrigger value="config">{{ t('admin.supplyPool.tabs.config') }}</TabsTrigger>
-        <TabsTrigger value="plans">{{ t('admin.supplyPool.tabs.plans') }}</TabsTrigger>
+        <TabsTrigger value="config">{{ t('supplyPool.tabs.config') }}</TabsTrigger>
+        <TabsTrigger value="plans">{{ t('supplyPool.tabs.plans') }}</TabsTrigger>
       </TabsList>
 
       <!-- ==================== Tab 1: SKU 供货池配置 ==================== -->
@@ -543,14 +543,14 @@ onMounted(() => {
           <div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
             <div class="flex flex-1 flex-col gap-3 sm:flex-row sm:items-end">
               <div class="w-full sm:w-64 space-y-1.5">
-                <Label>{{ t('admin.supplyPool.productSelect.searchPlaceholder') }}</Label>
-                <Input v-model="productKeyword" :placeholder="t('admin.supplyPool.productSelect.searchPlaceholder')" />
+                <Label>{{ t('supplyPool.productSelect.searchPlaceholder') }}</Label>
+                <Input v-model="productKeyword" :placeholder="t('supplyPool.productSelect.searchPlaceholder')" />
               </div>
               <div class="w-full sm:w-96 space-y-1.5">
-                <Label>{{ t('admin.supplyPool.productSelect.label') }}</Label>
+                <Label>{{ t('supplyPool.productSelect.label') }}</Label>
                 <Select :model-value="selectedProductId" @update:model-value="onSelectProduct">
                   <SelectTrigger>
-                    <SelectValue :placeholder="t('admin.supplyPool.productSelect.placeholder')" />
+                    <SelectValue :placeholder="t('supplyPool.productSelect.placeholder')" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem v-for="prod in filteredProducts" :key="prod.id" :value="String(prod.id)">
@@ -566,7 +566,7 @@ onMounted(() => {
                 variant="default"
                 @click="openBatchPolicyModal"
               >
-                {{ t('admin.supplyPool.productSelect.batchPolicy', { count: selectedSkuIds.length }) }}
+                {{ t('supplyPool.productSelect.batchPolicy', { count: selectedSkuIds.length }) }}
               </Button>
             </div>
           </div>
@@ -579,44 +579,44 @@ onMounted(() => {
               <thead class="border-b bg-muted/40 text-left text-xs font-medium text-muted-foreground">
                 <tr>
                   <th class="p-3 w-10">
-                    <Checkbox :checked="allSkusSelected" @update:checked="toggleSelectAllSkus" />
+                    <Checkbox :model-value="allSkusSelected" @update:model-value="(v) => toggleSelectAllSkus(v === true)" />
                   </th>
-                  <th class="p-3">{{ t('admin.supplyPool.skuTable.sku') }}</th>
-                  <th class="p-3">{{ t('admin.supplyPool.skuTable.mode') }}</th>
-                  <th class="p-3">{{ t('admin.supplyPool.skuTable.sources') }}</th>
-                  <th class="p-3">{{ t('admin.supplyPool.skuTable.pricing') }}</th>
-                  <th class="p-3">{{ t('admin.supplyPool.skuTable.stock') }}</th>
-                  <th class="p-3 text-right">{{ t('admin.supplyPool.skuTable.actions') }}</th>
+                  <th class="p-3">{{ t('supplyPool.skuTable.sku') }}</th>
+                  <th class="p-3">{{ t('supplyPool.skuTable.mode') }}</th>
+                  <th class="p-3">{{ t('supplyPool.skuTable.sources') }}</th>
+                  <th class="p-3">{{ t('supplyPool.skuTable.pricing') }}</th>
+                  <th class="p-3">{{ t('supplyPool.skuTable.stock') }}</th>
+                  <th class="p-3 text-right">{{ t('supplyPool.skuTable.actions') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y">
                 <tr v-for="item in overview.items" :key="item.local_sku.id" class="hover:bg-muted/20">
                   <td class="p-3">
                     <Checkbox
-                      :checked="selectedSkuIds.includes(item.local_sku.id)"
-                      @update:checked="(v: boolean) => toggleSkuSelection(item.local_sku.id, Boolean(v))"
+                      :model-value="selectedSkuIds.includes(item.local_sku.id)"
+                      @update:model-value="(v) => toggleSkuSelection(item.local_sku.id, v === true)"
                     />
                   </td>
                   <td class="p-3">
                     <div class="font-medium">{{ formatSkuSpec(item.local_sku.spec_values_json, item.local_sku.sku_code) }}</div>
                     <div class="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                       <span>#{{ item.local_sku.id }} · {{ item.local_sku.sku_code }}</span>
-                      <span>· {{ t('admin.supplyPool.skuTable.localAutoStock', { count: item.local_sku.auto_stock_available }) }}</span>
+                      <span>· {{ t('supplyPool.skuTable.localAutoStock', { count: item.local_sku.auto_stock_available }) }}</span>
                     </div>
                   </td>
                   <td class="p-3">
                     <div class="flex flex-col gap-1 items-start">
                       <Badge v-if="item.policy?.enabled && item.sources?.length > 0" variant="default">
-                        {{ t('admin.supplyPool.skuTable.modePooled') }}
+                        {{ t('supplyPool.skuTable.modePooled') }}
                       </Badge>
                       <Badge v-else variant="outline">
-                        {{ t('admin.supplyPool.skuTable.modeNative') }}
+                        {{ t('supplyPool.skuTable.modeNative') }}
                       </Badge>
                       <span
                         v-if="item.policy?.prefer_local_auto_stock && item.local_sku.auto_stock_available > 0"
                         class="text-xs text-emerald-600 dark:text-emerald-400"
                       >
-                        {{ t('admin.supplyPool.skuTable.tier0Badge', { count: item.local_sku.auto_stock_available }) }}
+                        {{ t('supplyPool.skuTable.tier0Badge', { count: item.local_sku.auto_stock_available }) }}
                       </span>
                     </div>
                   </td>
@@ -632,43 +632,43 @@ onMounted(() => {
                         T3: {{ countSourcesByTier(item.sources, 3) }}
                       </Badge>
                       <Badge v-if="countCircuitBroken(item.sources) > 0" variant="destructive">
-                        {{ t('admin.supplyPool.skuTable.circuitBroken', { count: countCircuitBroken(item.sources) }) }}
+                        {{ t('supplyPool.skuTable.circuitBroken', { count: countCircuitBroken(item.sources) }) }}
                       </Badge>
                     </div>
-                    <span v-else class="text-xs text-muted-foreground">{{ t('admin.supplyPool.skuTable.noSources') }}</span>
+                    <span v-else class="text-xs text-muted-foreground">{{ t('supplyPool.skuTable.noSources') }}</span>
                   </td>
                   <td class="p-3">
                     <div class="space-y-0.5 text-xs">
                       <div>
-                        <span class="text-muted-foreground">{{ t('admin.supplyPool.skuTable.anchorCost') }}:</span>
+                        <span class="text-muted-foreground">{{ t('supplyPool.skuTable.anchorCost') }}:</span>
                         <span class="font-mono ml-1">{{ item.anchor_cost || '-' }}</span>
                       </div>
                       <div>
-                        <span class="text-muted-foreground">{{ t('admin.supplyPool.skuTable.currentPrice') }}:</span>
+                        <span class="text-muted-foreground">{{ t('supplyPool.skuTable.currentPrice') }}:</span>
                         <span class="font-mono font-semibold ml-1">{{ item.local_sku.price_amount }}</span>
                         <span v-if="item.preview_price" class="text-muted-foreground ml-1.5">
-                          ({{ t('admin.supplyPool.skuTable.previewPrice') }}: {{ item.preview_price }})
+                          ({{ t('supplyPool.skuTable.previewPrice') }}: {{ item.preview_price }})
                         </span>
                       </div>
                       <div v-if="item.profit_margin_pct">
-                        <span class="text-muted-foreground">{{ t('admin.supplyPool.skuTable.marginPct') }}:</span>
+                        <span class="text-muted-foreground">{{ t('supplyPool.skuTable.marginPct') }}:</span>
                         <span class="font-mono ml-1 text-emerald-600 dark:text-emerald-400">{{ item.profit_margin_pct }}%</span>
                       </div>
                     </div>
                   </td>
                   <td class="p-3 font-mono">
                     <Badge v-if="item.unlimited_stock" variant="secondary">
-                      {{ t('admin.supplyPool.skuTable.unlimited') }}
+                      {{ t('supplyPool.skuTable.unlimited') }}
                     </Badge>
                     <span v-else>{{ item.visible_stock }}</span>
                   </td>
                   <td class="p-3 text-right">
                     <div class="flex justify-end gap-1.5">
                       <Button size="sm" variant="outline" @click="openSourcesModal(item)">
-                        {{ t('admin.supplyPool.skuTable.manageSources', { count: item.sources?.length || 0 }) }}
+                        {{ t('supplyPool.skuTable.manageSources', { count: item.sources?.length || 0 }) }}
                       </Button>
                       <Button size="sm" variant="outline" @click="openSinglePolicyModal(item)">
-                        {{ t('admin.supplyPool.skuTable.editPolicy') }}
+                        {{ t('supplyPool.skuTable.editPolicy') }}
                       </Button>
                       <Button
                         v-if="item.sources && item.sources.length > 0"
@@ -677,7 +677,7 @@ onMounted(() => {
                         :disabled="syncingSkuId === item.local_sku.id"
                         @click="handleSyncSingleSku(item.local_sku.id)"
                       >
-                        {{ t('admin.supplyPool.skuTable.syncSku') }}
+                        {{ t('supplyPool.skuTable.syncSku') }}
                       </Button>
                     </div>
                   </td>
@@ -686,7 +686,7 @@ onMounted(() => {
             </table>
           </div>
           <div v-else class="p-8 text-center text-sm text-muted-foreground">
-            {{ t('admin.supplyPool.productSelect.placeholder') }}
+            {{ t('supplyPool.productSelect.placeholder') }}
           </div>
         </div>
       </TabsContent>
@@ -700,12 +700,12 @@ onMounted(() => {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__all__">{{ t('admin.supplyPool.plans.allStatus') }}</SelectItem>
-                <SelectItem value="shortage">{{ t('admin.supplyPool.plans.statusMap.shortage') }}</SelectItem>
-                <SelectItem value="dispatching">{{ t('admin.supplyPool.plans.statusMap.dispatching') }}</SelectItem>
-                <SelectItem value="fulfilled">{{ t('admin.supplyPool.plans.statusMap.fulfilled') }}</SelectItem>
-                <SelectItem value="partially_fulfilled">{{ t('admin.supplyPool.plans.statusMap.partially_fulfilled') }}</SelectItem>
-                <SelectItem value="pending">{{ t('admin.supplyPool.plans.statusMap.pending') }}</SelectItem>
+                <SelectItem value="__all__">{{ t('supplyPool.plans.allStatus') }}</SelectItem>
+                <SelectItem value="shortage">{{ t('supplyPool.plans.statusMap.shortage') }}</SelectItem>
+                <SelectItem value="dispatching">{{ t('supplyPool.plans.statusMap.dispatching') }}</SelectItem>
+                <SelectItem value="fulfilled">{{ t('supplyPool.plans.statusMap.fulfilled') }}</SelectItem>
+                <SelectItem value="partially_fulfilled">{{ t('supplyPool.plans.statusMap.partially_fulfilled') }}</SelectItem>
+                <SelectItem value="pending">{{ t('supplyPool.plans.statusMap.pending') }}</SelectItem>
               </SelectContent>
             </Select>
             <Button
@@ -713,17 +713,17 @@ onMounted(() => {
               :variant="planFilters.status === 'shortage' ? 'destructive' : 'outline'"
               @click="() => { planFilters.status = planFilters.status === 'shortage' ? '__all__' : 'shortage'; planPagination.page = 1; fetchPlans() }"
             >
-              {{ t('admin.supplyPool.plans.shortageOnly') }}
+              {{ t('supplyPool.plans.shortageOnly') }}
             </Button>
             <Input
               v-model="planFilters.search"
               class="w-60"
-              :placeholder="t('admin.supplyPool.plans.searchPlaceholder')"
+              :placeholder="t('supplyPool.plans.searchPlaceholder')"
               @keyup.enter="() => { planPagination.page = 1; fetchPlans() }"
             />
           </div>
           <Button variant="outline" size="sm" @click="fetchPlans">
-            {{ t('admin.supplyPool.plans.refresh') }}
+            {{ t('supplyPool.plans.refresh') }}
           </Button>
         </div>
 
@@ -733,12 +733,12 @@ onMounted(() => {
             <table class="w-full text-sm">
               <thead class="border-b bg-muted/40 text-left text-xs font-medium text-muted-foreground">
                 <tr>
-                  <th class="p-3">{{ t('admin.supplyPool.plans.orderNo') }}</th>
-                  <th class="p-3">{{ t('admin.supplyPool.plans.progress') }}</th>
-                  <th class="p-3">{{ t('admin.supplyPool.plans.financials') }}</th>
-                  <th class="p-3">{{ t('admin.supplyPool.plans.status') }}</th>
-                  <th class="p-3">{{ t('admin.supplyPool.plans.createdAt') }}</th>
-                  <th class="p-3 text-right">{{ t('admin.supplyPool.plans.actions') }}</th>
+                  <th class="p-3">{{ t('supplyPool.plans.orderNo') }}</th>
+                  <th class="p-3">{{ t('supplyPool.plans.progress') }}</th>
+                  <th class="p-3">{{ t('supplyPool.plans.financials') }}</th>
+                  <th class="p-3">{{ t('supplyPool.plans.status') }}</th>
+                  <th class="p-3">{{ t('supplyPool.plans.createdAt') }}</th>
+                  <th class="p-3 text-right">{{ t('supplyPool.plans.actions') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y">
@@ -750,7 +750,7 @@ onMounted(() => {
                     </td>
                     <td class="p-3 text-xs">
                       {{
-                        t('admin.supplyPool.plans.progressDetail', {
+                        t('supplyPool.plans.progressDetail', {
                           total: plan.total_quantity,
                           local: plan.local_auto_quantity,
                           fulfilled: fulfilledLegsQty(plan),
@@ -764,7 +764,7 @@ onMounted(() => {
                     </td>
                     <td class="p-3">
                       <Badge :variant="planStatusVariant(plan.status)">
-                        {{ t(`admin.supplyPool.plans.statusMap.${plan.status}`) }}
+                        {{ t(`supplyPool.plans.statusMap.${plan.status}`) }}
                       </Badge>
                       <div v-if="plan.shortage_reason" class="text-xs text-destructive mt-1 max-w-xs truncate" :title="plan.shortage_reason">
                         {{ plan.shortage_reason }}
@@ -776,14 +776,14 @@ onMounted(() => {
                     <td class="p-3 text-right">
                       <div class="flex justify-end flex-wrap gap-1.5">
                         <Button size="sm" variant="ghost" @click="toggleExpandPlan(plan)">
-                          {{ t('admin.supplyPool.plans.viewLegs', { count: plan.legs?.length || 0 }) }}
+                          {{ t('supplyPool.plans.viewLegs', { count: plan.legs?.length || 0 }) }}
                         </Button>
                         <template v-if="plan.status === 'shortage'">
                           <Button size="sm" variant="outline" @click="handleRetryShortage(plan)">
-                            {{ t('admin.supplyPool.plans.retryBtn') }}
+                            {{ t('supplyPool.plans.retryBtn') }}
                           </Button>
                           <Button size="sm" variant="default" @click="openManualFillModal(plan)">
-                            {{ t('admin.supplyPool.plans.manualFillBtn') }}
+                            {{ t('supplyPool.plans.manualFillBtn') }}
                           </Button>
                           <Button
                             v-if="obtainedTotalQty(plan) > 0"
@@ -791,7 +791,7 @@ onMounted(() => {
                             variant="secondary"
                             @click="openPartialModal(plan)"
                           >
-                            {{ t('admin.supplyPool.plans.partialDeliverBtn') }}
+                            {{ t('supplyPool.plans.partialDeliverBtn') }}
                           </Button>
                         </template>
                       </div>
@@ -801,18 +801,18 @@ onMounted(() => {
                   <!-- 分片展开明细 -->
                   <tr v-if="expandedPlanId === plan.id" class="bg-muted/15">
                     <td colspan="6" class="p-4">
-                      <div class="text-xs font-semibold mb-2">{{ t('admin.supplyPool.plans.legsTitle') }}</div>
+                      <div class="text-xs font-semibold mb-2">{{ t('supplyPool.plans.legsTitle') }}</div>
                       <table v-if="plan.legs && plan.legs.length > 0" class="w-full text-xs border rounded">
                         <thead class="bg-muted/40 text-left">
                           <tr>
-                            <th class="p-2">{{ t('admin.supplyPool.plans.legSeq') }}</th>
-                            <th class="p-2">{{ t('admin.supplyPool.plans.legDownstreamNo') }}</th>
-                            <th class="p-2">{{ t('admin.supplyPool.plans.legTier') }}</th>
-                            <th class="p-2">{{ t('admin.supplyPool.plans.legQty') }}</th>
-                            <th class="p-2">{{ t('admin.supplyPool.plans.legCost') }}</th>
-                            <th class="p-2">{{ t('admin.supplyPool.plans.legUpstreamOrder') }}</th>
-                            <th class="p-2">{{ t('admin.supplyPool.plans.legStatus') }}</th>
-                            <th class="p-2">{{ t('admin.supplyPool.plans.legError') }}</th>
+                            <th class="p-2">{{ t('supplyPool.plans.legSeq') }}</th>
+                            <th class="p-2">{{ t('supplyPool.plans.legDownstreamNo') }}</th>
+                            <th class="p-2">{{ t('supplyPool.plans.legTier') }}</th>
+                            <th class="p-2">{{ t('supplyPool.plans.legQty') }}</th>
+                            <th class="p-2">{{ t('supplyPool.plans.legCost') }}</th>
+                            <th class="p-2">{{ t('supplyPool.plans.legUpstreamOrder') }}</th>
+                            <th class="p-2">{{ t('supplyPool.plans.legStatus') }}</th>
+                            <th class="p-2">{{ t('supplyPool.plans.legError') }}</th>
                           </tr>
                         </thead>
                         <tbody class="divide-y">
@@ -823,7 +823,7 @@ onMounted(() => {
                             <td class="p-2 font-mono">{{ leg.quantity }}</td>
                             <td class="p-2 font-mono">{{ leg.expected_unit_cost }} / {{ leg.upstream_amount }}</td>
                             <td class="p-2 font-mono">{{ leg.upstream_order_no || '-' }}</td>
-                            <td class="p-2">{{ t(`admin.supplyPool.plans.legStatusMap.${leg.status}`) }}</td>
+                            <td class="p-2">{{ t(`supplyPool.plans.legStatusMap.${leg.status}`) }}</td>
                             <td class="p-2 text-destructive max-w-xs truncate" :title="leg.error_message">
                               {{ leg.error_message || '-' }}
                             </td>
@@ -846,7 +846,7 @@ onMounted(() => {
             </div>
           </div>
           <div v-else class="p-8 text-center text-sm text-muted-foreground">
-            {{ t('admin.supplyPool.plans.empty') }}
+            {{ t('supplyPool.plans.empty') }}
           </div>
         </div>
       </TabsContent>
@@ -859,86 +859,86 @@ onMounted(() => {
           <DialogTitle>
             {{
               isBatchPolicy
-                ? t('admin.supplyPool.policyModal.batchTitle', { count: selectedSkuIds.length })
-                : t('admin.supplyPool.policyModal.title')
+                ? t('supplyPool.policyModal.batchTitle', { count: selectedSkuIds.length })
+                : t('supplyPool.policyModal.title')
             }}
           </DialogTitle>
         </DialogHeader>
         <div class="space-y-4 py-2">
           <div class="flex items-center justify-between gap-3 rounded-md border p-3">
             <div>
-              <div class="text-sm font-medium">{{ t('admin.supplyPool.policyModal.enabled') }}</div>
-              <div class="text-xs text-muted-foreground">{{ t('admin.supplyPool.policyModal.enabledHint') }}</div>
+              <div class="text-sm font-medium">{{ t('supplyPool.policyModal.enabled') }}</div>
+              <div class="text-xs text-muted-foreground">{{ t('supplyPool.policyModal.enabledHint') }}</div>
             </div>
-            <Switch v-model:checked="policyForm.enabled" />
+            <Switch v-model="policyForm.enabled" />
           </div>
 
           <div class="flex items-center justify-between gap-3 rounded-md border p-3">
             <div>
-              <div class="text-sm font-medium">{{ t('admin.supplyPool.policyModal.preferLocalAuto') }}</div>
-              <div class="text-xs text-muted-foreground">{{ t('admin.supplyPool.policyModal.preferLocalAutoHint') }}</div>
+              <div class="text-sm font-medium">{{ t('supplyPool.policyModal.preferLocalAuto') }}</div>
+              <div class="text-xs text-muted-foreground">{{ t('supplyPool.policyModal.preferLocalAutoHint') }}</div>
             </div>
-            <Switch v-model:checked="policyForm.prefer_local_auto_stock" />
+            <Switch v-model="policyForm.prefer_local_auto_stock" />
           </div>
 
           <div class="flex items-center justify-between gap-3 rounded-md border p-3">
-            <div class="text-sm font-medium">{{ t('admin.supplyPool.policyModal.pricingEnabled') }}</div>
-            <Switch v-model:checked="policyForm.pricing_enabled" />
+            <div class="text-sm font-medium">{{ t('supplyPool.policyModal.pricingEnabled') }}</div>
+            <Switch v-model="policyForm.pricing_enabled" />
           </div>
 
           <div class="grid grid-cols-2 gap-3">
             <div class="space-y-1.5">
-              <Label>{{ t('admin.supplyPool.policyModal.markupPercent') }}</Label>
+              <Label>{{ t('supplyPool.policyModal.markupPercent') }}</Label>
               <Input v-model.number="policyForm.markup_percent" type="number" step="0.1" />
             </div>
             <div class="space-y-1.5">
-              <Label>{{ t('admin.supplyPool.policyModal.markupFixed') }}</Label>
+              <Label>{{ t('supplyPool.policyModal.markupFixed') }}</Label>
               <Input v-model.number="policyForm.markup_fixed" type="number" step="0.1" />
             </div>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
             <div class="space-y-1.5">
-              <Label>{{ t('admin.supplyPool.policyModal.roundingMode') }}</Label>
+              <Label>{{ t('supplyPool.policyModal.roundingMode') }}</Label>
               <Select v-model="policyForm.rounding_mode">
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">{{ t('admin.supplyPool.policyModal.roundingNone') }}</SelectItem>
-                  <SelectItem value="ceil_tenth">{{ t('admin.supplyPool.policyModal.roundingTenth') }}</SelectItem>
-                  <SelectItem value="ceil_int">{{ t('admin.supplyPool.policyModal.roundingInt') }}</SelectItem>
+                  <SelectItem value="none">{{ t('supplyPool.policyModal.roundingNone') }}</SelectItem>
+                  <SelectItem value="ceil_tenth">{{ t('supplyPool.policyModal.roundingTenth') }}</SelectItem>
+                  <SelectItem value="ceil_int">{{ t('supplyPool.policyModal.roundingInt') }}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div class="space-y-1.5">
-              <Label>{{ t('admin.supplyPool.policyModal.minPrice') }}</Label>
+              <Label>{{ t('supplyPool.policyModal.minPrice') }}</Label>
               <Input v-model.number="policyForm.min_price" type="number" step="0.1" />
             </div>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
             <div class="space-y-1.5">
-              <Label>{{ t('admin.supplyPool.policyModal.minUnitProfit') }}</Label>
+              <Label>{{ t('supplyPool.policyModal.minUnitProfit') }}</Label>
               <Input v-model.number="policyForm.min_unit_profit" type="number" step="0.1" />
             </div>
             <div class="space-y-1.5">
-              <Label>{{ t('admin.supplyPool.policyModal.agentStockRatio') }}</Label>
+              <Label>{{ t('supplyPool.policyModal.agentStockRatio') }}</Label>
               <Input v-model.number="policyForm.agent_stock_ratio" type="number" step="0.05" min="0.01" max="1" />
             </div>
           </div>
 
           <div class="flex items-center gap-2 pt-1">
-            <Checkbox v-model:checked="policyForm.apply_price_now" />
-            <span class="text-xs text-muted-foreground">{{ t('admin.supplyPool.policyModal.applyPriceNow') }}</span>
+            <Checkbox :model-value="policyForm.apply_price_now" @update:model-value="(v) => { policyForm.apply_price_now = v === true }" />
+            <span class="text-xs text-muted-foreground">{{ t('supplyPool.policyModal.applyPriceNow') }}</span>
           </div>
 
           <div class="flex justify-end gap-2 pt-2">
             <Button variant="outline" @click="showPolicyModal = false">
-              {{ t('admin.supplyPool.policyModal.cancel') }}
+              {{ t('supplyPool.policyModal.cancel') }}
             </Button>
             <Button :disabled="savingPolicy" @click="submitPolicyForm">
-              {{ t('admin.supplyPool.policyModal.save') }}
+              {{ t('supplyPool.policyModal.save') }}
             </Button>
           </div>
         </div>
@@ -951,7 +951,7 @@ onMounted(() => {
         <DialogHeader>
           <DialogTitle>
             {{
-              t('admin.supplyPool.sourcesModal.title', {
+              t('supplyPool.sourcesModal.title', {
                 sku: activeSourceSkuItem
                   ? formatSkuSpec(activeSourceSkuItem.local_sku.spec_values_json, activeSourceSkuItem.local_sku.sku_code)
                   : '',
@@ -963,16 +963,16 @@ onMounted(() => {
         <div v-if="activeSourceSkuItem" class="space-y-6 py-2">
           <!-- 已入池候选源 -->
           <div class="space-y-2">
-            <div class="text-sm font-semibold">{{ t('admin.supplyPool.sourcesModal.boundTitle') }}</div>
+            <div class="text-sm font-semibold">{{ t('supplyPool.sourcesModal.boundTitle') }}</div>
             <div v-if="activeSourceSkuItem.sources && activeSourceSkuItem.sources.length > 0" class="border rounded-md overflow-x-auto">
               <table class="w-full text-xs">
                 <thead class="bg-muted/40 text-left">
                   <tr>
-                    <th class="p-2.5">Tier</th>
-                    <th class="p-2.5">Connection / Upstream SKU</th>
-                    <th class="p-2.5">{{ t('admin.supplyPool.sourcesModal.cost') }}</th>
-                    <th class="p-2.5">{{ t('admin.supplyPool.sourcesModal.stock') }}</th>
-                    <th class="p-2.5 text-right">{{ t('admin.supplyPool.skuTable.actions') }}</th>
+                    <th class="p-2.5">{{ t('supplyPool.sourcesModal.colTier') }}</th>
+                    <th class="p-2.5">{{ t('supplyPool.sourcesModal.colSource') }}</th>
+                    <th class="p-2.5">{{ t('supplyPool.sourcesModal.cost') }}</th>
+                    <th class="p-2.5">{{ t('supplyPool.sourcesModal.stock') }}</th>
+                    <th class="p-2.5 text-right">{{ t('supplyPool.skuTable.actions') }}</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y">
@@ -986,9 +986,9 @@ onMounted(() => {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="1">{{ t('admin.supplyPool.sourcesModal.tier1') }}</SelectItem>
-                          <SelectItem value="2">{{ t('admin.supplyPool.sourcesModal.tier2') }}</SelectItem>
-                          <SelectItem value="3">{{ t('admin.supplyPool.sourcesModal.tier3') }}</SelectItem>
+                          <SelectItem value="1">{{ t('supplyPool.sourcesModal.tier1') }}</SelectItem>
+                          <SelectItem value="2">{{ t('supplyPool.sourcesModal.tier2') }}</SelectItem>
+                          <SelectItem value="3">{{ t('supplyPool.sourcesModal.tier3') }}</SelectItem>
                         </SelectContent>
                       </Select>
                     </td>
@@ -998,18 +998,18 @@ onMounted(() => {
                         {{ src.upstream_title }}
                       </div>
                       <div class="text-muted-foreground flex items-center gap-2 mt-0.5">
-                        <span>Product #{{ src.upstream_product_id }} / SKU #{{ src.upstream_sku_id }}</span>
+                        <span>{{ t('supplyPool.sourcesModal.upstreamIds', { product: src.upstream_product_id, sku: src.upstream_sku_id }) }}</span>
                         <Badge :variant="src.upstream_is_active ? 'secondary' : 'destructive'" class="text-[10px] px-1.5 py-0">
-                          {{ src.upstream_is_active ? t('admin.supplyPool.sourcesModal.statusActive') : t('admin.supplyPool.sourcesModal.statusInactive') }}
+                          {{ src.upstream_is_active ? t('supplyPool.sourcesModal.statusActive') : t('supplyPool.sourcesModal.statusInactive') }}
                         </Badge>
                         <Badge v-if="isSourceCircuitOpen(src)" variant="destructive" class="text-[10px] px-1.5 py-0">
-                          {{ t('admin.supplyPool.sourcesModal.circuitAlert') }}
+                          {{ t('supplyPool.sourcesModal.circuitAlert') }}
                         </Badge>
                       </div>
                     </td>
                     <td class="p-2.5 font-mono">
                       <div class="font-semibold">{{ src.effective_cost }}</div>
-                      <div class="text-muted-foreground">{{ t('admin.supplyPool.sourcesModal.rawPrice') }}: {{ src.upstream_price }}</div>
+                      <div class="text-muted-foreground">{{ t('supplyPool.sourcesModal.rawPrice') }}: {{ src.upstream_price }}</div>
                     </td>
                     <td class="p-2.5 font-mono">
                       {{ src.upstream_stock === -1 ? '∞' : src.upstream_stock }}
@@ -1017,8 +1017,8 @@ onMounted(() => {
                     <td class="p-2.5 text-right">
                       <div class="flex items-center justify-end gap-2">
                         <Switch
-                          :checked="src.enabled"
-                          @update:checked="(v: boolean) => handleUpdateSource(src, src.tier, Boolean(v))"
+                          :model-value="src.enabled"
+                          @update:model-value="(v) => handleUpdateSource(src, src.tier, Boolean(v))"
                         />
                         <Button size="sm" variant="ghost" class="text-destructive h-7 px-2" @click="handleRemoveSource(src)">
                           ×
@@ -1030,20 +1030,20 @@ onMounted(() => {
               </table>
             </div>
             <div v-else class="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
-              {{ t('admin.supplyPool.sourcesModal.emptyBound') }}
+              {{ t('supplyPool.sourcesModal.emptyBound') }}
             </div>
           </div>
 
           <!-- 跨连接搜索添加候选源 -->
           <div class="space-y-3 pt-2 border-t">
-            <div class="text-sm font-semibold">{{ t('admin.supplyPool.sourcesModal.searchTitle') }}</div>
+            <div class="text-sm font-semibold">{{ t('supplyPool.sourcesModal.searchTitle') }}</div>
             <div class="flex flex-col gap-2 sm:flex-row">
               <Select v-model="candidateConnectionId">
                 <SelectTrigger class="w-full sm:w-52">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__all__">{{ t('admin.supplyPool.sourcesModal.allConnections') }}</SelectItem>
+                  <SelectItem value="__all__">{{ t('supplyPool.sourcesModal.allConnections') }}</SelectItem>
                   <SelectItem v-for="conn in connections" :key="conn.id" :value="String(conn.id)">
                     {{ conn.name }}
                   </SelectItem>
@@ -1052,11 +1052,11 @@ onMounted(() => {
               <Input
                 v-model="candidateKeyword"
                 class="flex-1"
-                :placeholder="t('admin.supplyPool.sourcesModal.keywordPlaceholder')"
+                :placeholder="t('supplyPool.sourcesModal.keywordPlaceholder')"
                 @keyup.enter="searchCandidates"
               />
               <Button :disabled="candidatesLoading" @click="searchCandidates">
-                {{ t('admin.supplyPool.sourcesModal.searchBtn') }}
+                {{ t('supplyPool.sourcesModal.searchBtn') }}
               </Button>
             </div>
 
@@ -1065,11 +1065,11 @@ onMounted(() => {
               <table v-else-if="candidates.length > 0" class="w-full text-xs">
                 <thead class="bg-muted/40 text-left sticky top-0">
                   <tr>
-                    <th class="p-2.5">Connection</th>
-                    <th class="p-2.5">Upstream Product / Spec</th>
-                    <th class="p-2.5">{{ t('admin.supplyPool.sourcesModal.cost') }}</th>
-                    <th class="p-2.5">{{ t('admin.supplyPool.sourcesModal.stock') }}</th>
-                    <th class="p-2.5 text-right">{{ t('admin.supplyPool.skuTable.actions') }}</th>
+                    <th class="p-2.5">{{ t('supplyPool.sourcesModal.colConnection') }}</th>
+                    <th class="p-2.5">{{ t('supplyPool.sourcesModal.colUpstreamSpec') }}</th>
+                    <th class="p-2.5">{{ t('supplyPool.sourcesModal.cost') }}</th>
+                    <th class="p-2.5">{{ t('supplyPool.sourcesModal.stock') }}</th>
+                    <th class="p-2.5 text-right">{{ t('supplyPool.skuTable.actions') }}</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y">
@@ -1089,10 +1089,10 @@ onMounted(() => {
                     <td class="p-2.5 font-mono">{{ cand.upstream_stock === -1 ? '∞' : cand.upstream_stock }}</td>
                     <td class="p-2.5 text-right">
                       <Badge v-if="cand.already_in_pool" variant="secondary">
-                        {{ t('admin.supplyPool.sourcesModal.alreadyAdded') }}
+                        {{ t('supplyPool.sourcesModal.alreadyAdded') }}
                       </Badge>
                       <Badge v-else-if="cand.has_manual_form" variant="outline">
-                        {{ t('admin.supplyPool.sourcesModal.manualFormBlocked') }}
+                        {{ t('supplyPool.sourcesModal.manualFormBlocked') }}
                       </Badge>
                       <div v-else class="flex justify-end gap-1">
                         <Button
@@ -1102,7 +1102,7 @@ onMounted(() => {
                           :disabled="addingCandidateKey === `${cand.connection_id}-${cand.upstream_sku_id}`"
                           @click="handleAddCandidate(cand, 1)"
                         >
-                          {{ t('admin.supplyPool.sourcesModal.addToTier1') }}
+                          {{ t('supplyPool.sourcesModal.addToTier1') }}
                         </Button>
                         <Button
                           size="sm"
@@ -1111,7 +1111,7 @@ onMounted(() => {
                           :disabled="addingCandidateKey === `${cand.connection_id}-${cand.upstream_sku_id}`"
                           @click="handleAddCandidate(cand, 2)"
                         >
-                          {{ t('admin.supplyPool.sourcesModal.addToTier2') }}
+                          {{ t('supplyPool.sourcesModal.addToTier2') }}
                         </Button>
                         <Button
                           size="sm"
@@ -1120,7 +1120,7 @@ onMounted(() => {
                           :disabled="addingCandidateKey === `${cand.connection_id}-${cand.upstream_sku_id}`"
                           @click="handleAddCandidate(cand, 3)"
                         >
-                          {{ t('admin.supplyPool.sourcesModal.addToTier3') }}
+                          {{ t('supplyPool.sourcesModal.addToTier3') }}
                         </Button>
                       </div>
                     </td>
@@ -1128,7 +1128,7 @@ onMounted(() => {
                 </tbody>
               </table>
               <div v-else class="p-6 text-center text-xs text-muted-foreground">
-                {{ t('admin.supplyPool.sourcesModal.noCandidates') }}
+                {{ t('supplyPool.sourcesModal.noCandidates') }}
               </div>
             </div>
           </div>
@@ -1140,12 +1140,12 @@ onMounted(() => {
     <Dialog v-model:open="showManualFillModal">
       <DialogScrollContent class="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{{ t('admin.supplyPool.plans.manualFillModal.title') }}</DialogTitle>
+          <DialogTitle>{{ t('supplyPool.plans.manualFillModal.title') }}</DialogTitle>
         </DialogHeader>
         <div v-if="activeShortagePlan" class="space-y-4 py-2">
           <p class="text-xs text-muted-foreground">
             {{
-              t('admin.supplyPool.plans.manualFillModal.hint', {
+              t('supplyPool.plans.manualFillModal.hint', {
                 total: activeShortagePlan.total_quantity,
                 obtained: obtainedTotalQty(activeShortagePlan),
                 missing: missingQty(activeShortagePlan),
@@ -1156,14 +1156,14 @@ onMounted(() => {
             v-model="manualFillPayload"
             rows="6"
             class="font-mono text-xs"
-            :placeholder="t('admin.supplyPool.plans.manualFillModal.placeholder')"
+            :placeholder="t('supplyPool.plans.manualFillModal.placeholder')"
           />
           <div class="flex justify-end gap-2">
             <Button variant="outline" @click="showManualFillModal = false">
-              {{ t('admin.supplyPool.policyModal.cancel') }}
+              {{ t('supplyPool.policyModal.cancel') }}
             </Button>
             <Button :disabled="submittingShortageOp || !manualFillPayload.trim()" @click="submitManualFill">
-              {{ t('admin.supplyPool.plans.manualFillModal.submit') }}
+              {{ t('supplyPool.plans.manualFillModal.submit') }}
             </Button>
           </div>
         </div>
@@ -1174,25 +1174,25 @@ onMounted(() => {
     <Dialog v-model:open="showPartialModal">
       <DialogScrollContent class="max-w-md">
         <DialogHeader>
-          <DialogTitle>{{ t('admin.supplyPool.plans.partialModal.title') }}</DialogTitle>
+          <DialogTitle>{{ t('supplyPool.plans.partialModal.title') }}</DialogTitle>
         </DialogHeader>
         <div v-if="activeShortagePlan" class="space-y-4 py-2">
           <p class="text-xs text-muted-foreground">
-            {{ t('admin.supplyPool.plans.partialModal.hint') }}
+            {{ t('supplyPool.plans.partialModal.hint') }}
           </p>
           <div class="space-y-1.5">
-            <Label>{{ t('admin.supplyPool.plans.partialModal.remarkLabel') }}</Label>
+            <Label>{{ t('supplyPool.plans.partialModal.remarkLabel') }}</Label>
             <Input
               v-model="partialRemark"
-              :placeholder="t('admin.supplyPool.plans.partialModal.remarkPlaceholder')"
+              :placeholder="t('supplyPool.plans.partialModal.remarkPlaceholder')"
             />
           </div>
           <div class="flex justify-end gap-2">
             <Button variant="outline" @click="showPartialModal = false">
-              {{ t('admin.supplyPool.policyModal.cancel') }}
+              {{ t('supplyPool.policyModal.cancel') }}
             </Button>
             <Button :disabled="submittingShortageOp" @click="submitPartialDeliver">
-              {{ t('admin.supplyPool.plans.partialModal.submit') }}
+              {{ t('supplyPool.plans.partialModal.submit') }}
             </Button>
           </div>
         </div>
