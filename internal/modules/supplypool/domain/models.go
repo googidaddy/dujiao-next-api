@@ -108,6 +108,7 @@ type PoolPlan struct {
 	ManualAppendQuantity int          `gorm:"not null;default:0" json:"manual_append_quantity"`
 	Status               string       `gorm:"type:varchar(24);index;not null;default:'pending'" json:"status"`
 	ShortageReason       string       `gorm:"type:text" json:"shortage_reason,omitempty"`
+	DecisionSnapshotJSON string       `gorm:"type:text" json:"decision_snapshot_json,omitempty"`
 	NextLegSeq           int          `gorm:"not null;default:0" json:"next_leg_seq"`
 	CreatedAt            time.Time    `gorm:"index" json:"created_at"`
 	UpdatedAt            time.Time    `gorm:"index" json:"updated_at"`

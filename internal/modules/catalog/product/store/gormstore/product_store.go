@@ -70,6 +70,9 @@ func (r *ProductStore) List(filter productcontract.ListFilter) ([]productdomain.
 	if filter.IsActive != nil && !filter.OnlyActive {
 		query = query.Where("products.is_active = ?", *filter.IsActive)
 	}
+	if filter.UpstreamEnabled != nil {
+		query = query.Where("products.upstream_enabled = ?", *filter.UpstreamEnabled)
+	}
 	if len(filter.ExcludeProductIDs) > 0 {
 		query = query.Where("products.id NOT IN ?", filter.ExcludeProductIDs)
 	}
@@ -98,12 +101,22 @@ func (r *ProductStore) List(filter productcontract.ListFilter) ([]productdomain.
 		// 下游增量同步依赖此过滤，需一并纳入，否则库存变化要等每日全量同步才可见。
 		after := *filter.UpdatedAfter
 		if r.db != nil && r.db.Migrator().HasTable("supply_pool_skus") && r.db.Migrator().HasTable("supply_pool_sources") {
-			query = query.Where("(products.updated_at > ? OR "+
-				"EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.updated_at > ?) OR "+
-				"EXISTS (SELECT 1 FROM card_secrets cs WHERE cs.product_id = products.id AND cs.updated_at > ?) OR "+
-				"EXISTS (SELECT 1 FROM supply_pool_skus sps WHERE sps.product_id = products.id AND sps.updated_at > ?) OR "+
-				"EXISTS (SELECT 1 FROM supply_pool_sources src JOIN supply_pool_skus sps ON sps.id = src.pool_sku_id WHERE sps.product_id = products.id AND src.updated_at > ?))",
-				after, after, after, after, after)
+			if r.db.Migrator().HasTable("agent_tier_prices") {
+				query = query.Where("(products.updated_at > ? OR "+
+					"EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.updated_at > ?) OR "+
+					"EXISTS (SELECT 1 FROM card_secrets cs WHERE cs.product_id = products.id AND cs.updated_at > ?) OR "+
+					"EXISTS (SELECT 1 FROM supply_pool_skus sps WHERE sps.local_product_id = products.id AND sps.updated_at > ?) OR "+
+					"EXISTS (SELECT 1 FROM supply_pool_sources src JOIN supply_pool_skus sps ON sps.id = src.pool_sku_id WHERE sps.local_product_id = products.id AND src.updated_at > ?) OR "+
+					"EXISTS (SELECT 1 FROM agent_tier_prices atp WHERE atp.product_id = products.id AND atp.updated_at > ?))",
+					after, after, after, after, after, after)
+			} else {
+				query = query.Where("(products.updated_at > ? OR "+
+					"EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.updated_at > ?) OR "+
+					"EXISTS (SELECT 1 FROM card_secrets cs WHERE cs.product_id = products.id AND cs.updated_at > ?) OR "+
+					"EXISTS (SELECT 1 FROM supply_pool_skus sps WHERE sps.local_product_id = products.id AND sps.updated_at > ?) OR "+
+					"EXISTS (SELECT 1 FROM supply_pool_sources src JOIN supply_pool_skus sps ON sps.id = src.pool_sku_id WHERE sps.local_product_id = products.id AND src.updated_at > ?))",
+					after, after, after, after, after)
+			}
 		} else {
 			query = query.Where("(products.updated_at > ? OR "+
 				"EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.updated_at > ?) OR "+
@@ -158,8 +171,8 @@ func applyStockStatusFilter(query *gorm.DB, status string, lowStockThreshold int
 	upstreamStockSum := "COALESCE((SELECT SUM(CASE WHEN sm.upstream_stock > 0 THEN sm.upstream_stock ELSE 0 END) FROM product_mappings pm JOIN sku_mappings sm ON sm.product_mapping_id = pm.id AND sm.deleted_at IS NULL WHERE pm.local_product_id = products.id AND pm.deleted_at IS NULL), 0)"
 
 	if hasPoolTables {
-		const poolUnlimitedExists = "EXISTS (SELECT 1 FROM supply_pool_skus sps JOIN supply_pool_sources src ON src.pool_sku_id = sps.id AND src.deleted_at IS NULL WHERE sps.product_id = products.id AND sps.enabled = true AND sps.deleted_at IS NULL AND src.enabled = true AND src.upstream_is_active = true AND src.upstream_stock = -1)"
-		const poolStockSum = "COALESCE((SELECT SUM(CASE WHEN src.upstream_stock > 0 THEN src.upstream_stock ELSE 0 END) FROM supply_pool_skus sps JOIN supply_pool_sources src ON src.pool_sku_id = sps.id AND src.deleted_at IS NULL WHERE sps.product_id = products.id AND sps.enabled = true AND sps.deleted_at IS NULL AND src.enabled = true AND src.upstream_is_active = true), 0)"
+		const poolUnlimitedExists = "EXISTS (SELECT 1 FROM supply_pool_skus sps JOIN supply_pool_sources src ON src.pool_sku_id = sps.id AND src.deleted_at IS NULL WHERE sps.local_product_id = products.id AND sps.enabled = true AND sps.deleted_at IS NULL AND src.enabled = true AND src.upstream_status = 'active' AND src.upstream_stock = -1)"
+		const poolStockSum = "COALESCE((SELECT SUM(CASE WHEN src.upstream_stock > 0 THEN src.upstream_stock ELSE 0 END) FROM supply_pool_skus sps JOIN supply_pool_sources src ON src.pool_sku_id = sps.id AND src.deleted_at IS NULL WHERE sps.local_product_id = products.id AND sps.enabled = true AND sps.deleted_at IS NULL AND src.enabled = true AND src.upstream_status = 'active'), 0)"
 		autoStockCount = "(" + autoStockCount + " + " + poolStockSum + ")"
 		autoUnlimitedExists = poolUnlimitedExists
 		upstreamUnlimitedExists = "((" + upstreamUnlimitedExists + ") OR (" + poolUnlimitedExists + "))"

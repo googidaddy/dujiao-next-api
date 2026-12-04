@@ -40,6 +40,7 @@ export interface AdminProductSKU {
   auto_stock_total: number
   // 返利比例（%）：缺省/null 继承商品与全站比例，0 表示该规格不参与返利
   affiliate_rate_percent?: string | number | null
+  upstream_enabled?: boolean
   is_active: boolean
   sort_order: number
   created_at: string
@@ -83,6 +84,7 @@ export interface AdminProduct {
   auto_stock_locked: number
   auto_stock_sold: number
   is_mapped: boolean
+  upstream_enabled?: boolean
   is_active: boolean
   sort_order: number
   created_at: string
@@ -191,6 +193,8 @@ export interface AdminOrder {
   user_email?: string
   // 订单详情接口返回：退款时是否按比例冲回成本（仪表盘统计口径）
   refund_reverses_cost?: boolean
+  trace_summary?: OrderTraceSummary
+  trace?: OrderTraceView
 }
 
 export interface AdminUserOAuthIdentity {
@@ -717,7 +721,169 @@ export interface AdminApiCredential {
   created_at: string
   updated_at: string
   user_email?: string
+  override_agent_tier_id?: number | null
   user?: { id: number; email: string; display_name?: string }
+}
+
+// --- Agent Tiers & Full-Chain Order Trace ---
+export interface AgentTier {
+  id: number
+  name: LocalizedText
+  slug: string
+  sort_order: number
+  spend_threshold: string | number
+  recharge_threshold: string | number
+  default_discount_rate: string | number
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface AgentTierPrice {
+  id: number
+  agent_tier_id: number
+  product_id: number
+  sku_id: number
+  pricing_mode: 'fixed' | 'cost_markup'
+  fixed_price: string | number
+  markup_percent: string | number
+  markup_fixed: string | number
+  rounding_mode: 'none' | 'ceil_tenth' | 'ceil_int'
+  min_price: string | number
+  computed_price: string | number
+  created_at: string
+  updated_at: string
+}
+
+export interface PooledProductBadge {
+  product_id: number
+  pooled_sku_count: number
+}
+
+export interface ApiCredentialPolicy {
+  min_spend_or_recharge_amount: string
+  api_doc_url: string
+}
+
+export interface DecisionCandidateLog {
+  source_id: number
+  connection_id: number
+  connection_name?: string
+  title: string
+  tier: number
+  effective_cost: string
+  upstream_stock: number
+  selected_qty: number
+  decision: string
+}
+
+export interface DecisionSnapshot {
+  decided_at: string
+  total_quantity: number
+  local_auto_consumed: number
+  remaining_needed: number
+  sell_total: string
+  min_profit_total: string
+  cost_budget: string
+  allocated_qty: number
+  allocated_cost: string
+  candidates: DecisionCandidateLog[]
+}
+
+export interface OrderTraceSummary {
+  order_id: number
+  source_type: 'retail' | 'agent_api' | 'reseller' | string
+  api_credential_id?: number
+  downstream_order_no?: string
+  callback_status?: string
+  agent_tier_name?: string
+  reseller_domain?: string
+  supply_mode: 'local' | 'supply_pool' | 'mapping' | string
+  supply_plan_status?: string
+  supply_leg_count?: number
+  supply_connections?: string[]
+  actual_supply_cost?: string
+  estimated_net_profit?: string
+}
+
+export interface OrderTraceLegView {
+  id: number
+  connection_id: number
+  connection_name: string
+  source_title: string
+  tier: number
+  quantity: number
+  expected_unit_cost: string
+  downstream_order_no: string
+  upstream_order_no?: string
+  upstream_amount: string
+  upstream_currency?: string
+  status: string
+  error_message?: string
+  updated_at: string
+}
+
+export interface OrderTracePlanView {
+  plan_id: number
+  local_order_id: number
+  local_order_no: string
+  local_sku_id: number
+  status: string
+  total_quantity: number
+  fulfilled_quantity: number
+  local_auto_quantity: number
+  manual_quantity: number
+  local_sell_total: string
+  actual_cost_total: string
+  shortage_reason?: string
+  decision_snapshot?: DecisionSnapshot
+  legs: OrderTraceLegView[]
+}
+
+export interface OrderTraceMappingView {
+  procurement_id: number
+  connection_id: number
+  connection_name: string
+  upstream_order_no: string
+  upstream_amount: string
+  upstream_currency: string
+  local_sell_amount: string
+  status: string
+  error_message?: string
+}
+
+export interface OrderTraceDownstreamView {
+  source_type: 'retail' | 'agent_api' | 'reseller' | string
+  user_id?: number
+  buyer_email?: string
+  api_credential_id?: number
+  api_key_prefix?: string
+  agent_tier_name?: string
+  pricing_hit_source?: string
+  downstream_order_no?: string
+  trace_id?: string
+  callback_url?: string
+  callback_status?: string
+  callback_retry_count?: number
+  last_callback_at?: string
+  reseller_id?: number
+  reseller_domain?: string
+}
+
+export interface OrderTraceView {
+  order_id: number
+  order_no: string
+  currency: string
+  supply_mode: 'local' | 'supply_pool' | 'mapping' | string
+  paid_amount: string
+  refunded_amount: string
+  payment_fee_amount: string
+  actual_supply_cost: string
+  net_profit: string
+  profit_margin_pct: string
+  plans?: OrderTracePlanView[]
+  mappings?: OrderTraceMappingView[]
+  downstream: OrderTraceDownstreamView
 }
 
 // --- Dashboard ---

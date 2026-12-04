@@ -17,16 +17,20 @@ type Handlers struct {
 
 // New assembles order transports and their composition-boundary adapters.
 func New(c *container.Container) Handlers {
+	adminHandler := ordertransport.NewAdminHandler(
+		orderAdminQueryAdapter{orders: c.OrderService},
+		orderAdminUserAdapter{users: c.UserStore},
+		orderAdminCouponAdapter{coupons: c.CouponRepo},
+		orderAdminPromotionAdapter{promotions: c.PromotionRepo},
+		orderAdminPaymentAdapter{payments: c.PaymentStore},
+		orderAdminPaymentChannelAdapter{channels: c.PaymentChannelStore},
+		orderAdminAccountingAdapter{settings: c.SettingService},
+	)
+	if c.SupplyPoolService != nil {
+		adminHandler.SetTraceEnricher(c.SupplyPoolService)
+	}
 	return Handlers{
-		Admin: ordertransport.NewAdminHandler(
-			orderAdminQueryAdapter{orders: c.OrderService},
-			orderAdminUserAdapter{users: c.UserStore},
-			orderAdminCouponAdapter{coupons: c.CouponRepo},
-			orderAdminPromotionAdapter{promotions: c.PromotionRepo},
-			orderAdminPaymentAdapter{payments: c.PaymentStore},
-			orderAdminPaymentChannelAdapter{channels: c.PaymentChannelStore},
-			orderAdminAccountingAdapter{settings: c.SettingService},
-		),
+		Admin:       adminHandler,
 		AdminRefund: NewAdminRefundHandler(c),
 		User: ordertransport.NewUserHandler(
 			orderUserQueryAdapter{orders: c.OrderService},

@@ -342,16 +342,21 @@ func (s *Service) recalculateSingleSKUPrice(localSKUID uint) error {
 func (s *Service) recalculateSingleSKUPriceReturnProduct(localSKUID uint) uint {
 	pol, err := s.repo.GetPoolSKUByLocalSKUID(localSKUID)
 	if err != nil || pol == nil || !pol.Enabled {
+		s.recalculateAgentTierPricesForSKU(localSKUID, decimal.Zero)
 		return 0
 	}
 	anchor := supplypooldomain.SelectAnchorSource(pol.Sources, time.Now())
 	if anchor == nil {
+		s.recalculateAgentTierPricesForSKU(localSKUID, decimal.Zero)
 		return 0
 	}
 	if pol.AnchorSourceID != anchor.ID {
 		pol.AnchorSourceID = anchor.ID
 		_ = s.repo.UpsertPoolSKU(pol)
 	}
+	// 即使零售侧未开启自动改价，随成本动态浮动的代理阶梯价仍需跟随最优锚定成本实时更新！
+	s.recalculateAgentTierPricesForSKU(localSKUID, anchor.EffectiveCost.Decimal)
+
 	if !pol.PricingEnabled {
 		return pol.LocalProductID
 	}

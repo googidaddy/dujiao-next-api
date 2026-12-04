@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import { adminAPI } from '@/api/admin'
-import type { AdminApiCredential } from '@/api/types'
+import type { AdminApiCredential, AgentTier } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -17,10 +18,14 @@ import { Label } from '@/components/ui/label'
 import { confirmAction } from '@/utils/confirm'
 import { notifyError, notifySuccess } from '@/utils/notify'
 import { adminUrl } from '@/utils/adminBase'
+import { getLocalizedText } from '@/utils/format'
 
 const { t } = useI18n()
+const router = useRouter()
 const loading = ref(true)
 const credentials = ref<AdminApiCredential[]>([])
+const agentTiers = ref<AgentTier[]>([])
+const savingTierCredId = ref<number | null>(null)
 const pagination = reactive({
   page: 1,
   page_size: 20,
@@ -162,13 +167,51 @@ const handleJump = () => {
   jumpPage.value = ''
 }
 
-onMounted(() => fetchCredentials())
+const fetchAgentTiersQuietly = async () => {
+  try {
+    const res = await adminAPI.getAgentTiers({ only_active: true })
+    agentTiers.value = Array.isArray(res.data?.data?.items) ? res.data.data.items : []
+  } catch {
+    agentTiers.value = []
+  }
+}
+
+const tierNameById = (tierId?: number | null) => {
+  if (!tierId) return t('apiCredentials.agentTier.auto')
+  const hit = agentTiers.value.find((x) => x.id === tierId)
+  return hit ? getLocalizedText(hit.name) : `#${tierId}`
+}
+
+const handleChangeAgentTier = async (cred: AdminApiCredential, val: unknown) => {
+  const str = String(val || '__auto__')
+  const overrideId = str === '__auto__' ? null : Number(str)
+  savingTierCredId.value = cred.id
+  try {
+    await adminAPI.updateApiCredentialAgentTier(cred.id, {
+      override_agent_tier_id: overrideId && overrideId > 0 ? overrideId : null,
+    })
+    cred.override_agent_tier_id = overrideId && overrideId > 0 ? overrideId : null
+    notifySuccess(t('apiCredentials.agentTier.updated'))
+  } catch (e: any) {
+    notifyError(e?.response?.data?.message || e.message)
+  } finally {
+    savingTierCredId.value = null
+  }
+}
+
+onMounted(() => {
+  fetchCredentials()
+  fetchAgentTiersQuietly()
+})
 </script>
 
 <template>
   <div class="space-y-4 p-4 md:p-6">
     <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <h1 class="text-2xl font-bold">{{ t('apiCredentials.title') }}</h1>
+      <Button variant="outline" size="sm" @click="router.push('/agent-pricing')">
+        {{ t('apiCredentials.actions.goAgentPricing') }}
+      </Button>
     </div>
 
     <!-- Filters -->
@@ -204,6 +247,7 @@ onMounted(() => fetchCredentials())
             <TableHead class="min-w-[160px]">{{ t('apiCredentials.columns.user') }}</TableHead>
             <TableHead class="min-w-[100px]">{{ t('apiCredentials.columns.apiKey') }}</TableHead>
             <TableHead class="min-w-[100px]">{{ t('apiCredentials.columns.status') }}</TableHead>
+            <TableHead class="min-w-[170px]">{{ t('apiCredentials.columns.agentTier') }}</TableHead>
             <TableHead class="min-w-[90px]">{{ t('apiCredentials.columns.isActive') }}</TableHead>
             <TableHead class="min-w-[100px]">{{ t('apiCredentials.columns.lastUsedAt') }}</TableHead>
             <TableHead class="min-w-[100px]">{{ t('apiCredentials.columns.createdAt') }}</TableHead>
@@ -212,12 +256,12 @@ onMounted(() => fetchCredentials())
         </TableHeader>
         <TableBody>
           <TableRow v-if="loading">
-            <TableCell :colspan="8" class="p-0">
-              <TableSkeleton :columns="8" :rows="5" />
+            <TableCell :colspan="9" class="p-0">
+              <TableSkeleton :columns="9" :rows="5" />
             </TableCell>
           </TableRow>
           <TableRow v-else-if="credentials.length === 0">
-            <TableCell :colspan="8" class="text-center py-8 text-muted-foreground">{{ t('apiCredentials.empty') }}</TableCell>
+            <TableCell :colspan="9" class="text-center py-8 text-muted-foreground">{{ t('apiCredentials.empty') }}</TableCell>
           </TableRow>
           <TableRow v-for="cred in credentials" :key="cred.id">
             <TableCell><IdCell :value="cred.id" /></TableCell>
@@ -243,6 +287,25 @@ onMounted(() => fetchCredentials())
               <Badge :variant="statusVariant(cred.status)">
                 {{ t(`apiCredentials.status.${cred.status}`, cred.status) }}
               </Badge>
+            </TableCell>
+            <TableCell class="min-w-[170px]">
+              <Select
+                v-if="cred.status === 'approved'"
+                :model-value="cred.override_agent_tier_id ? String(cred.override_agent_tier_id) : '__auto__'"
+                :disabled="savingTierCredId === cred.id"
+                @update:model-value="(v) => handleChangeAgentTier(cred, v)"
+              >
+                <SelectTrigger class="h-8 text-xs w-[160px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__auto__">{{ t('apiCredentials.agentTier.auto') }}</SelectItem>
+                  <SelectItem v-for="tier in agentTiers" :key="tier.id" :value="String(tier.id)">
+                    {{ t('apiCredentials.agentTier.lockedPrefix') }}{{ getLocalizedText(tier.name) }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <span v-else class="text-xs text-muted-foreground">-</span>
             </TableCell>
             <TableCell class="min-w-[90px]">
               <Badge :variant="cred.is_active ? 'default' : 'outline'">
@@ -335,6 +398,8 @@ onMounted(() => fetchCredentials())
             </Badge>
             <span class="text-muted-foreground">{{ t('apiCredentials.columns.isActive') }}</span>
             <span>{{ detailCred.is_active ? 'ON' : 'OFF' }}</span>
+            <span class="text-muted-foreground">{{ t('apiCredentials.columns.agentTier') }}</span>
+            <span>{{ tierNameById(detailCred.override_agent_tier_id) }}</span>
             <template v-if="detailCred.reject_reason">
               <span class="text-muted-foreground">{{ t('apiCredentials.detail.rejectReason') }}</span>
               <span class="text-destructive">{{ detailCred.reject_reason }}</span>

@@ -85,9 +85,10 @@ type upstreamStockEnsurer interface {
 	EnsureUpstreamStockForOrder(localSKUID uint, quantity int) error
 }
 
-// supplyPoolOrderChecker 是下单校验依赖的最小智能供货池预检端口。
+// supplyPoolOrderChecker 是下单校验依赖的最小智能供货池预检与独立代理定价端口。
 type supplyPoolOrderChecker interface {
 	CheckOrderEligibility(ctx context.Context, localSKUID uint, quantity int, buyerUnitPrice decimal.Decimal) (pooled bool, err error)
+	ResolveAgentOrderPrice(userID, credentialID, productID, skuID uint, basePrice decimal.Decimal, userExclusivePrice decimal.Decimal, hasUserExclusive bool) (price decimal.Decimal, tierID uint, tierName string, source string)
 }
 
 // OrderServiceOptions 订单服务构造参数
@@ -156,6 +157,8 @@ func NewOrderService(opts OrderServiceOptions) *OrderService {
 // CreateOrderInput 创建订单输入
 type CreateOrderInput struct {
 	UserID              uint
+	ApiCredentialID     uint
+	IsUpstreamAPIOrder  bool
 	Tenant              resellercontract.TenantContext
 	Items               []CreateOrderItem
 	CouponCode          string
@@ -247,6 +250,8 @@ func (s *OrderService) CreateOrder(input CreateOrderInput) (*orderdomain.Order, 
 	}
 	return s.createOrder(orderCreateParams{
 		UserID:              input.UserID,
+		ApiCredentialID:     input.ApiCredentialID,
+		IsUpstreamAPIOrder:  input.IsUpstreamAPIOrder,
 		Tenant:              input.Tenant,
 		Items:               input.Items,
 		CouponCode:          input.CouponCode,
@@ -288,6 +293,8 @@ func (s *OrderService) CreateGuestOrder(input CreateGuestOrderInput) (*orderdoma
 
 type orderCreateParams struct {
 	UserID                   uint
+	ApiCredentialID          uint
+	IsUpstreamAPIOrder       bool
 	GuestEmail               string
 	GuestPassword            string
 	GuestLocale              string

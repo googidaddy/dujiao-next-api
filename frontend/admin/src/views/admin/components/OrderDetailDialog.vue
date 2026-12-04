@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Package } from 'lucide-vue-next'
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Layers,
+  Network,
+  Package,
+  Store,
+  Wallet,
+} from 'lucide-vue-next'
 import { adminAPI } from '@/api/admin'
 import type { AdminOrder, AdminOrderItem, AdminFulfillment, AdminProcurementOrder, AdminPayment } from '@/api/types'
+import { copyText } from '@/utils/clipboard'
 import IdCell from '@/components/IdCell.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogScrollContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -48,6 +59,59 @@ const detailLoading = ref(false)
 const detailError = ref('')
 const selectedOrder = ref<AdminOrder | null>(null)
 const procurementOrder = ref<AdminProcurementOrder | null | undefined>(null)
+const expandedPlanSnapshots = ref<Record<number, boolean>>({})
+
+const hasChainTrace = (order: AdminOrder | null) => {
+  const tr = order?.trace
+  if (!tr) return false
+  return tr.downstream?.source_type !== 'retail' || tr.supply_mode !== 'local'
+}
+
+const togglePlanSnapshot = (planId: number) => {
+  expandedPlanSnapshots.value = {
+    ...expandedPlanSnapshots.value,
+    [planId]: !expandedPlanSnapshots.value[planId],
+  }
+}
+
+const handleCopyValue = async (val?: string) => {
+  if (!val) return
+  try {
+    await copyText(val)
+  } catch {}
+}
+
+const pricingHitLabel = (src?: string) => {
+  switch (src) {
+    case 'user_exclusive':
+      return t('admin.orders.trace.hitUserExclusive')
+    case 'agent_tier_sku':
+      return t('admin.orders.trace.hitAgentTierSku')
+    case 'agent_tier_discount':
+      return t('admin.orders.trace.hitAgentTierDiscount')
+    default:
+      return t('admin.orders.trace.hitRetail')
+  }
+}
+
+const decisionLabel = (code: string) => {
+  const key = `admin.orders.trace.decisions.${code}`
+  const translated = t(key)
+  return translated === key ? code : translated
+}
+
+const decisionBadgeClass = (code: string) => {
+  if (code === 'selected') {
+    return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+  }
+  if (code === 'cost_exceeds_budget' || code === 'circuit_open' || code === 'out_of_stock') {
+    return 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+  }
+  return 'border-border bg-muted/40 text-muted-foreground'
+}
+
+const supplyPoolLink = () => adminUrl('/supply-pool')
+const apiCredentialsLink = () => adminUrl('/api-credentials')
 
 const refundSubmitting = ref(false)
 const refundError = ref('')
@@ -497,6 +561,7 @@ const fetchOrderDetail = async (orderId: number) => {
   detailError.value = ''
   selectedOrder.value = null
   procurementOrder.value = null
+  expandedPlanSnapshots.value = {}
   try {
     const response = await adminAPI.getOrder(orderId)
     selectedOrder.value = response.data.data
@@ -651,6 +716,338 @@ watch(
           {{ detailError }}
         </div>
         <div v-else-if="selectedOrder" class="space-y-6">
+          <!-- 2026 全链路三方穿透拓扑卡片（仅对代理/分销或外部供货链路订单展现，商城纯本地零售单保持原样） -->
+          <div
+            v-if="hasChainTrace(selectedOrder) && selectedOrder.trace"
+            class="rounded-2xl border border-sky-500/25 bg-gradient-to-br from-sky-500/[0.04] via-background to-indigo-500/[0.04] p-4 sm:p-5 space-y-4"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                  <Network class="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 class="text-sm font-semibold text-foreground">{{ t('admin.orders.trace.topologyTitle') }}</h3>
+                  <p class="text-[11px] text-muted-foreground">{{ t('admin.orders.trace.topologySubtitle') }}</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 text-xs">
+                <a
+                  v-if="selectedOrder.trace.supply_mode === 'supply_pool'"
+                  :href="supplyPoolLink()"
+                  target="_blank"
+                  rel="noopener"
+                  class="text-primary underline-offset-4 hover:underline"
+                >
+                  {{ t('admin.orders.trace.openSupplyPool') }} ↗
+                </a>
+                <a
+                  v-if="selectedOrder.trace.downstream.source_type === 'agent_api'"
+                  :href="apiCredentialsLink()"
+                  target="_blank"
+                  rel="noopener"
+                  class="text-primary underline-offset-4 hover:underline"
+                >
+                  {{ t('admin.orders.trace.openApiCredentials') }} ↗
+                </a>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr_auto_1fr] gap-3 items-stretch">
+              <!-- 节点 1：上游供货源 -->
+              <div class="rounded-xl border border-border/80 bg-background/95 p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-semibold flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
+                    <Layers class="h-3.5 w-3.5" />
+                    {{ t('admin.orders.trace.nodeSupply') }}
+                  </span>
+                  <span class="rounded-full border px-2 py-0.5 text-[10px] font-medium border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
+                    {{
+                      selectedOrder.trace.supply_mode === 'supply_pool'
+                        ? t('admin.orders.trace.supplyPool')
+                        : selectedOrder.trace.supply_mode === 'mapping'
+                          ? t('admin.orders.trace.supplyMapping')
+                          : t('admin.orders.trace.supplyLocal')
+                    }}
+                  </span>
+                </div>
+
+                <!-- 供货池拆单分片 -->
+                <div v-if="selectedOrder.trace.supply_mode === 'supply_pool' && selectedOrder.trace.plans?.length" class="space-y-2 text-xs">
+                  <div v-for="plan in selectedOrder.trace.plans" :key="plan.plan_id" class="space-y-1.5">
+                    <div class="flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>Plan #{{ plan.plan_id }} ({{ plan.fulfilled_quantity }}/{{ plan.total_quantity }})</span>
+                      <span
+                        class="font-medium"
+                        :class="plan.status === 'shortage' ? 'text-red-600' : 'text-emerald-600'"
+                      >
+                        {{ plan.status }}
+                      </span>
+                    </div>
+                    <div
+                      v-if="plan.local_auto_quantity > 0"
+                      class="rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2 py-1 text-[11px] flex items-center justify-between"
+                    >
+                      <span>Tier 0 · {{ t('admin.orders.trace.tier0Local') }}</span>
+                      <span class="font-mono font-medium">x{{ plan.local_auto_quantity }}</span>
+                    </div>
+                    <div
+                      v-for="leg in plan.legs"
+                      :key="leg.id"
+                      class="rounded-md border border-border/70 bg-muted/20 px-2 py-1.5 space-y-0.5 text-[11px]"
+                    >
+                      <div class="flex items-center justify-between gap-1">
+                        <span class="font-medium truncate">
+                          T{{ leg.tier }} · {{ leg.connection_name }}
+                        </span>
+                        <span class="font-mono shrink-0">x{{ leg.quantity }} · ¥{{ leg.expected_unit_cost }}</span>
+                      </div>
+                      <div class="flex items-center justify-between text-[10px] text-muted-foreground">
+                        <span class="font-mono truncate">{{ leg.upstream_order_no || leg.downstream_order_no }}</span>
+                        <span>{{ leg.status }}</span>
+                      </div>
+                      <div v-if="leg.error_message" class="text-[10px] text-red-600 break-words">
+                        {{ leg.error_message }}
+                      </div>
+                    </div>
+                    <div v-if="plan.shortage_reason" class="rounded-md bg-red-500/10 px-2 py-1 text-[11px] text-red-600">
+                      {{ plan.shortage_reason }}
+                    </div>
+                    <button
+                      v-if="plan.decision_snapshot"
+                      type="button"
+                      class="w-full mt-1 inline-flex items-center justify-between rounded-md border border-dashed px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/30"
+                      @click="togglePlanSnapshot(plan.plan_id)"
+                    >
+                      <span>{{ t('admin.orders.trace.toggleSnapshot') }}</span>
+                      <ChevronUp v-if="expandedPlanSnapshots[plan.plan_id]" class="h-3.5 w-3.5" />
+                      <ChevronDown v-else class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 1:1 映射采购 -->
+                <div v-else-if="selectedOrder.trace.supply_mode === 'mapping' && selectedOrder.trace.mappings?.length" class="space-y-1.5 text-xs">
+                  <div
+                    v-for="mp in selectedOrder.trace.mappings"
+                    :key="mp.procurement_id"
+                    class="rounded-md border border-border/70 bg-muted/20 p-2 space-y-1 text-[11px]"
+                  >
+                    <div class="flex items-center justify-between font-medium">
+                      <span>{{ mp.connection_name }}</span>
+                      <span>{{ mp.status }}</span>
+                    </div>
+                    <div class="font-mono text-[10px] text-muted-foreground break-all">
+                      {{ mp.upstream_order_no || '-' }} · {{ mp.upstream_amount }} {{ mp.upstream_currency }}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 本地自营库存 -->
+                <div v-else class="text-xs text-muted-foreground py-2">
+                  {{ t('admin.orders.trace.localSelfFulfillDesc') }}
+                </div>
+              </div>
+
+              <!-- Arrow 1 -->
+              <div class="hidden lg:flex items-center justify-center text-muted-foreground/50">
+                <ArrowRight class="h-4 w-4" />
+              </div>
+
+              <!-- 节点 2：本站结算中心 -->
+              <div class="rounded-xl border border-border/80 bg-background/95 p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-semibold flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+                    <Wallet class="h-3.5 w-3.5" />
+                    {{ t('admin.orders.trace.nodeSettlement') }}
+                  </span>
+                  <span class="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground">
+                    {{ pricingHitLabel(selectedOrder.trace.downstream.pricing_hit_source) }}
+                  </span>
+                </div>
+
+                <div class="space-y-1 text-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.paidAmount') }}</span>
+                    <span class="font-mono font-semibold">{{ formatMoney(selectedOrder.trace.paid_amount, selectedOrder.trace.currency) }}</span>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.actualSupplyCost') }}</span>
+                    <span class="font-mono">-{{ formatMoney(selectedOrder.trace.actual_supply_cost, selectedOrder.trace.currency) }}</span>
+                  </div>
+                  <div v-if="Number(selectedOrder.trace.payment_fee_amount) > 0" class="flex items-center justify-between">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.paymentFee') }}</span>
+                    <span class="font-mono">-{{ formatMoney(selectedOrder.trace.payment_fee_amount, selectedOrder.trace.currency) }}</span>
+                  </div>
+                  <div v-if="Number(selectedOrder.trace.refunded_amount) > 0" class="flex items-center justify-between text-blue-600">
+                    <span>{{ t('admin.orders.itemRefund') }}</span>
+                    <span class="font-mono">-{{ formatMoney(selectedOrder.trace.refunded_amount, selectedOrder.trace.currency) }}</span>
+                  </div>
+                  <div class="pt-1.5 mt-1.5 border-t flex items-center justify-between">
+                    <span class="font-medium">{{ t('admin.orders.trace.netProfit') }}</span>
+                    <span
+                      class="font-mono font-bold text-sm"
+                      :class="Number(selectedOrder.trace.net_profit) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600'"
+                    >
+                      {{ Number(selectedOrder.trace.net_profit) >= 0 ? '+' : '' }}{{ formatMoney(selectedOrder.trace.net_profit, selectedOrder.trace.currency) }}
+                      <span class="text-[11px] font-normal">({{ selectedOrder.trace.profit_margin_pct }}%)</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Arrow 2 -->
+              <div class="hidden lg:flex items-center justify-center text-muted-foreground/50">
+                <ArrowRight class="h-4 w-4" />
+              </div>
+
+              <!-- 节点 3：下游渠道 / 代理商 -->
+              <div class="rounded-xl border border-border/80 bg-background/95 p-3.5 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-semibold flex items-center gap-1.5 text-sky-600 dark:text-sky-400">
+                    <Store v-if="selectedOrder.trace.downstream.source_type === 'reseller'" class="h-3.5 w-3.5" />
+                    <Network v-else class="h-3.5 w-3.5" />
+                    {{ t('admin.orders.trace.nodeDownstream') }}
+                  </span>
+                  <span
+                    class="rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                    :class="
+                      selectedOrder.trace.downstream.source_type === 'agent_api'
+                        ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                        : selectedOrder.trace.downstream.source_type === 'reseller'
+                          ? 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                          : 'border-border bg-muted/40 text-muted-foreground'
+                    "
+                  >
+                    {{
+                      selectedOrder.trace.downstream.source_type === 'agent_api'
+                        ? t('admin.orders.trace.sourceAgentApi')
+                        : selectedOrder.trace.downstream.source_type === 'reseller'
+                          ? t('admin.orders.trace.sourceReseller')
+                          : t('admin.orders.trace.sourceRetail')
+                    }}
+                  </span>
+                </div>
+
+                <!-- API 代理详情 -->
+                <div v-if="selectedOrder.trace.downstream.source_type === 'agent_api'" class="space-y-1 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.agentAccount') }}</span>
+                    <span class="truncate font-medium">{{ selectedOrder.trace.downstream.buyer_email || `#${selectedOrder.trace.downstream.user_id}` }}</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.agentTier') }}</span>
+                    <span class="font-medium text-sky-700 dark:text-sky-300">
+                      {{ selectedOrder.trace.downstream.agent_tier_name || t('admin.orders.trace.agentTierDefault') }}
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.credentialLabel') }}</span>
+                    <span class="font-mono text-[11px]">
+                      #{{ selectedOrder.trace.downstream.api_credential_id }}
+                      <span v-if="selectedOrder.trace.downstream.api_key_prefix" class="text-muted-foreground">
+                        ({{ selectedOrder.trace.downstream.api_key_prefix }}…)
+                      </span>
+                    </span>
+                  </div>
+                  <div v-if="selectedOrder.trace.downstream.downstream_order_no" class="flex items-center justify-between gap-2">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.downstreamNoShort') }}</span>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 font-mono text-[11px] hover:text-primary"
+                      @click="handleCopyValue(selectedOrder.trace.downstream.downstream_order_no)"
+                    >
+                      <span>{{ selectedOrder.trace.downstream.downstream_order_no }}</span>
+                      <Copy class="h-3 w-3" />
+                    </button>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 pt-0.5">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.callbackLabel') }}</span>
+                    <span class="font-mono text-[11px]">
+                      {{ selectedOrder.trace.downstream.callback_status || 'pending' }}
+                      <span v-if="selectedOrder.trace.downstream.callback_retry_count" class="text-muted-foreground">
+                        (retry {{ selectedOrder.trace.downstream.callback_retry_count }})
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                <!-- 分销子站详情 -->
+                <div v-else-if="selectedOrder.trace.downstream.source_type === 'reseller'" class="space-y-1 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-muted-foreground">{{ t('admin.orders.trace.resellerDomain') }}</span>
+                    <span class="font-mono font-medium">{{ selectedOrder.trace.downstream.reseller_domain || '-' }}</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-muted-foreground">{{ t('admin.orders.detailUser') }}</span>
+                    <span class="truncate">{{ selectedOrder.trace.downstream.buyer_email || '-' }}</span>
+                  </div>
+                </div>
+
+                <!-- 自家零售直客（当供货侧走了供货池时） -->
+                <div v-else class="space-y-1 text-xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-muted-foreground">{{ t('admin.orders.detailUser') }}</span>
+                    <span class="truncate">{{ selectedOrder.trace.downstream.buyer_email || selectedOrder.guest_email || '-' }}</span>
+                  </div>
+                  <p class="text-[11px] text-muted-foreground">{{ t('admin.orders.trace.retailDirectHint') }}</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 展开式：智能竞标选源快照审计日志 -->
+            <template v-for="plan in selectedOrder.trace.plans || []" :key="`snap-${plan.plan_id}`">
+              <div
+                v-if="plan.decision_snapshot && expandedPlanSnapshots[plan.plan_id]"
+                class="rounded-xl border border-border bg-background p-3.5 space-y-2.5 text-xs"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-semibold">
+                    {{ t('admin.orders.trace.snapshotTitle', { id: plan.plan_id }) }}
+                  </span>
+                  <span class="font-mono text-[11px] text-muted-foreground">
+                    {{ formatDate(plan.decision_snapshot.decided_at) }} ·
+                    {{ t('admin.orders.trace.costBudget') }}: ¥{{ plan.decision_snapshot.cost_budget }}
+                  </span>
+                </div>
+                <div class="overflow-x-auto border rounded-lg">
+                  <table class="w-full text-[11px]">
+                    <thead class="bg-muted/40 text-left text-muted-foreground">
+                      <tr>
+                        <th class="p-2">Tier</th>
+                        <th class="p-2">{{ t('admin.orders.trace.colCandidate') }}</th>
+                        <th class="p-2">{{ t('admin.orders.trace.colUnitCost') }}</th>
+                        <th class="p-2">{{ t('admin.orders.trace.colStock') }}</th>
+                        <th class="p-2">{{ t('admin.orders.trace.colPicked') }}</th>
+                        <th class="p-2 text-right">{{ t('admin.orders.trace.colDecision') }}</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y">
+                      <tr v-for="cand in plan.decision_snapshot.candidates" :key="cand.source_id">
+                        <td class="p-2 font-mono">T{{ cand.tier }}</td>
+                        <td class="p-2">
+                          <span class="font-medium">{{ cand.connection_name || `#${cand.connection_id}` }}</span>
+                          <span class="text-muted-foreground ml-1">· {{ cand.title }}</span>
+                        </td>
+                        <td class="p-2 font-mono">¥{{ cand.effective_cost }}</td>
+                        <td class="p-2 font-mono">{{ cand.upstream_stock < 0 ? '∞' : cand.upstream_stock }}</td>
+                        <td class="p-2 font-mono font-semibold">{{ cand.selected_qty }}</td>
+                        <td class="p-2 text-right">
+                          <span
+                            class="inline-flex rounded-full border px-2 py-0.5 text-[10px]"
+                            :class="decisionBadgeClass(cand.decision)"
+                          >
+                            {{ decisionLabel(cand.decision) }}
+                          </span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </template>
+          </div>
+
           <div class="grid grid-cols-1 gap-4 text-sm md:grid-cols-2 [&>*]:min-w-0">
             <Card class="min-w-0 rounded-lg border-border bg-background shadow-none">
               <CardContent class="p-3">
@@ -1023,7 +1420,7 @@ watch(
             </div>
           </div>
 
-          <div v-if="procurementOrder" class="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+          <div v-if="procurementOrder && !hasChainTrace(selectedOrder)" class="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
             <h3 class="text-sm font-semibold text-indigo-800 mb-3">{{ t('orderDetail.procurementTitle') }}</h3>
             <div class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
               <div>

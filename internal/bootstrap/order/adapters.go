@@ -53,6 +53,8 @@ func (a orderAdminQueryAdapter) ListOrdersForAdmin(filter ordertransport.OrderLi
 		OrderNo:        filter.OrderNo,
 		GuestEmail:     filter.GuestEmail,
 		ProductKeyword: filter.ProductKeyword,
+		SourceType:     filter.SourceType,
+		SupplyMode:     filter.SupplyMode,
 		CreatedFrom:    filter.CreatedFrom,
 		CreatedTo:      filter.CreatedTo,
 		SortBy:         filter.SortBy,

@@ -102,9 +102,11 @@ func (b *Bridge) GetProductWithSKUs(productID uint) (*supplypoolcontract.LocalPr
 
 	type productRecord struct {
 		ID                   uint                   `gorm:"primarykey"`
+		Slug                 string                 `gorm:"column:slug"`
 		TitleJSON            map[string]interface{} `gorm:"column:title_json;serializer:json"`
 		FulfillmentType      string                 `gorm:"column:fulfillment_type"`
 		ManualFormSchemaJSON map[string]interface{} `gorm:"column:manual_form_schema_json;serializer:json"`
+		UpstreamEnabled      bool                   `gorm:"column:upstream_enabled"`
 		IsActive             bool                   `gorm:"column:is_active"`
 		PriceAmount          money.Amount           `gorm:"column:price_amount"`
 		CostPriceAmount      money.Amount           `gorm:"column:cost_price_amount"`
@@ -117,6 +119,7 @@ func (b *Bridge) GetProductWithSKUs(productID uint) (*supplypoolcontract.LocalPr
 		SpecValuesJSON  map[string]interface{} `gorm:"column:spec_values_json;serializer:json"`
 		PriceAmount     money.Amount           `gorm:"column:price_amount"`
 		CostPriceAmount money.Amount           `gorm:"column:cost_price_amount"`
+		UpstreamEnabled bool                   `gorm:"column:upstream_enabled"`
 		IsActive        bool                   `gorm:"column:is_active"`
 		SortOrder       int                    `gorm:"column:sort_order"`
 		DeletedAt       gorm.DeletedAt         `gorm:"index"`
@@ -148,9 +151,11 @@ func (b *Bridge) GetProductWithSKUs(productID uint) (*supplypoolcontract.LocalPr
 
 	view := &supplypoolcontract.LocalProductView{
 		ID:                  prod.ID,
+		Slug:                prod.Slug,
 		TitleJSON:           prod.TitleJSON,
 		FulfillmentType:     prod.FulfillmentType,
 		HasManualFormSchema: hasForm,
+		UpstreamEnabled:     prod.UpstreamEnabled,
 		IsActive:            prod.IsActive,
 		PriceAmount:         prod.PriceAmount,
 		CostPriceAmount:     prod.CostPriceAmount,
@@ -164,6 +169,7 @@ func (b *Bridge) GetProductWithSKUs(productID uint) (*supplypoolcontract.LocalPr
 			SpecValuesJSON:     s.SpecValuesJSON,
 			PriceAmount:        s.PriceAmount,
 			CostPriceAmount:    s.CostPriceAmount,
+			UpstreamEnabled:    s.UpstreamEnabled,
 			IsActive:           s.IsActive,
 			AutoStockAvailable: autoCounts[s.ID],
 		})
@@ -179,6 +185,7 @@ func (b *Bridge) GetSKUByID(skuID uint) (*supplypoolcontract.LocalSKUView, error
 		SpecValuesJSON  map[string]interface{} `gorm:"column:spec_values_json;serializer:json"`
 		PriceAmount     money.Amount           `gorm:"column:price_amount"`
 		CostPriceAmount money.Amount           `gorm:"column:cost_price_amount"`
+		UpstreamEnabled bool                   `gorm:"column:upstream_enabled"`
 		IsActive        bool                   `gorm:"column:is_active"`
 	}
 	var s skuRecord
@@ -196,6 +203,7 @@ func (b *Bridge) GetSKUByID(skuID uint) (*supplypoolcontract.LocalSKUView, error
 		SpecValuesJSON:     s.SpecValuesJSON,
 		PriceAmount:        s.PriceAmount,
 		CostPriceAmount:    s.CostPriceAmount,
+		UpstreamEnabled:    s.UpstreamEnabled,
 		IsActive:           s.IsActive,
 		AutoStockAvailable: autoCnt,
 	}, nil
@@ -244,6 +252,60 @@ func (b *Bridge) UpdateSKUPriceAndCost(skuID uint, price, cost money.Amount) err
 			"cost_price_amount": cost,
 			"updated_at":        time.Now(),
 		}).Error
+}
+
+// SetProductUpstreamExposure 按商品与 SKU 粒度更新 API 代理暴露开关（updated_at 一并刷新以通知下游增量同步感知）。
+func (b *Bridge) SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool) error {
+	if productID == 0 {
+		return supplypoolcontract.ErrInvalidInput
+	}
+	now := time.Now()
+	return b.db.Transaction(func(tx *gorm.DB) error {
+		if productEnabled != nil {
+			if err := tx.Table("products").
+				Where("id = ? AND deleted_at IS NULL", productID).
+				Updates(map[string]interface{}{
+					"upstream_enabled": *productEnabled,
+					"updated_at":       now,
+				}).Error; err != nil {
+				return err
+			}
+		} else if len(skuEnabled) > 0 {
+			if err := tx.Table("products").
+				Where("id = ? AND deleted_at IS NULL", productID).
+				Update("updated_at", now).Error; err != nil {
+				return err
+			}
+		}
+		for skuID, enabled := range skuEnabled {
+			if skuID == 0 {
+				continue
+			}
+			if err := tx.Table("product_skus").
+				Where("id = ? AND product_id = ? AND deleted_at IS NULL", skuID, productID).
+				Updates(map[string]interface{}{
+					"upstream_enabled": enabled,
+					"updated_at":       now,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// BatchSetProductsUpstreamEnabled 批量开启或关闭多个商品的 API 代理暴露白名单。
+func (b *Bridge) BatchSetProductsUpstreamEnabled(productIDs []uint, enabled bool) (int64, error) {
+	if len(productIDs) == 0 {
+		return 0, nil
+	}
+	res := b.db.Table("products").
+		Where("id IN ? AND deleted_at IS NULL", productIDs).
+		Updates(map[string]interface{}{
+			"upstream_enabled": enabled,
+			"updated_at":       time.Now(),
+		})
+	return res.RowsAffected, res.Error
 }
 
 func (b *Bridge) RecalcProductMinPrice(productID uint) error {

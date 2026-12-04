@@ -57,11 +57,13 @@ type CreateOrderItem struct {
 }
 
 type CreateOrderInput struct {
-	UserID          uint
-	Items           []CreateOrderItem
-	ClientIP        string
-	ManualFormData  map[string]jsonmap.JSON
-	SkipRiskControl bool
+	UserID             uint
+	ApiCredentialID    uint
+	IsUpstreamAPIOrder bool
+	Items              []CreateOrderItem
+	ClientIP           string
+	ManualFormData     map[string]jsonmap.JSON
+	SkipRiskControl    bool
 }
 
 type CreatePaymentInput struct {

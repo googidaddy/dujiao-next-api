@@ -316,6 +316,12 @@ const routes = [
         meta: { permission: 'GET:/admin/supply-pool/plans' },
       },
       {
+        path: 'agent-pricing',
+        name: 'agent-pricing',
+        component: () => import('@/views/admin/AgentPricing.vue'),
+        meta: { permission: 'GET:/admin/supply-pool/agent-tiers' },
+      },
+      {
         path: 'procurement-orders',
         name: 'procurement-orders',
         component: () => import('@/views/admin/ProcurementOrders.vue'),

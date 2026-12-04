@@ -513,6 +513,11 @@ const (
 	SettingFieldUpstreamSyncMaxPages    = "sync_max_pages"
 	SettingFieldUpstreamSyncConcurrency = "sync_conn_concurrency"
 
+	SettingKeyApiCredentialConfig     = "api_credential_config"
+	SettingFieldApiMinSpendOrRecharge = "min_spend_or_recharge_amount"
+	SettingFieldApiCredentialDocURL   = "api_doc_url"
+	DefaultApiCredentialMinThreshold  = "1000.00"
+
 	SettingKeyCallbackRoutesConfig = "callback_routes_config"
 
 	SettingKeyHomeAnnouncement   = "home_announcement"

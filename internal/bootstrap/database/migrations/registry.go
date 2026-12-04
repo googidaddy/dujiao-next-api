@@ -105,6 +105,8 @@ func AutoMigrate() error {
 		&supplypooldomain.PoolSource{},
 		&supplypooldomain.PoolPlan{},
 		&supplypooldomain.PoolLeg{},
+		&supplypooldomain.AgentTier{},
+		&supplypooldomain.AgentTierPrice{},
 		&procurementdomain.Order{},
 		&downstreamcallbackdomain.OrderRef{},
 		&reconciliationdomain.Job{},
@@ -170,6 +172,56 @@ func AutoMigrate() error {
 	}
 	if db.Migrator().HasColumn(&productdomain.Product{}, "price_currency") {
 		if err := db.Migrator().DropColumn(&productdomain.Product{}, "price_currency"); err != nil {
+			return err
+		}
+	}
+	if err := ensureDefaultAgentTiersSeed(db); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureDefaultAgentTiersSeed(db *gorm.DB) error {
+	if db == nil || !db.Migrator().HasTable(&supplypooldomain.AgentTier{}) {
+		return nil
+	}
+	var total int64
+	if err := db.Unscoped().Model(&supplypooldomain.AgentTier{}).Count(&total).Error; err != nil {
+		return err
+	}
+	if total > 0 {
+		return nil
+	}
+	seeds := []supplypooldomain.AgentTier{
+		{
+			NameJSON:            map[string]interface{}{"zh-CN": "入门代理", "zh-TW": "入門代理", "en-US": "Starter Agent"},
+			Slug:                "agent-starter",
+			SortOrder:           10,
+			SpendThreshold:      supplypooldomain.AgentTier{}.SpendThreshold,
+			RechargeThreshold:   supplypooldomain.AgentTier{}.RechargeThreshold,
+			DefaultDiscountRate: supplypooldomain.DefaultNoDiscountRate(),
+			IsActive:            true,
+		},
+		{
+			NameJSON:            map[string]interface{}{"zh-CN": "进阶代理 (满1万)", "zh-TW": "進階代理 (滿1萬)", "en-US": "Pro Agent (10k+)"},
+			Slug:                "agent-10k",
+			SortOrder:           20,
+			DefaultDiscountRate: supplypooldomain.DefaultNoDiscountRate(),
+			IsActive:            true,
+		},
+		{
+			NameJSON:            map[string]interface{}{"zh-CN": "核心总代 (满5万)", "zh-TW": "核心總代 (滿5萬)", "en-US": "Core Distributor (50k+)"},
+			Slug:                "agent-50k",
+			SortOrder:           30,
+			DefaultDiscountRate: supplypooldomain.DefaultNoDiscountRate(),
+			IsActive:            true,
+		},
+	}
+	seeds[0].SpendThreshold, seeds[0].RechargeThreshold = supplypooldomain.MustTierThresholds("1000", "1000")
+	seeds[1].SpendThreshold, seeds[1].RechargeThreshold = supplypooldomain.MustTierThresholds("10000", "10000")
+	seeds[2].SpendThreshold, seeds[2].RechargeThreshold = supplypooldomain.MustTierThresholds("50000", "50000")
+	for i := range seeds {
+		if err := db.Create(&seeds[i]).Error; err != nil {
 			return err
 		}
 	}

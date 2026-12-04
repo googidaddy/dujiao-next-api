@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   adminAPI,
@@ -9,7 +10,8 @@ import {
   type SupplyPoolSKUItem,
   type SupplyPoolSource,
 } from '@/api/admin'
-import type { AdminProduct, AdminSiteConnection } from '@/api/types'
+import type { AdminSiteConnection } from '@/api/types'
+import ProductSearchCombobox from '@/components/admin/ProductSearchCombobox.vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -27,6 +29,8 @@ import { notifyError, notifySuccess } from '@/utils/notify'
 import { getLocalizedText } from '@/utils/format'
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const reportError = (err: unknown) => notifyError(err instanceof Error ? err.message : undefined)
 
 const activeTab = ref<'config' | 'plans'>('config')
@@ -36,22 +40,13 @@ const productsLoading = ref(false)
 const overviewLoading = ref(false)
 const syncingAll = ref(false)
 const syncingSkuId = ref<number | null>(null)
+const togglingProductApi = ref(false)
 
-const products = ref<AdminProduct[]>([])
 const connections = ref<AdminSiteConnection[]>([])
-const productKeyword = ref('')
-const selectedProductId = ref<string>('')
+const selectedProductId = ref<number>(Number(route.query.product_id) > 0 ? Number(route.query.product_id) : 0)
+const productComboboxRef = ref<InstanceType<typeof ProductSearchCombobox> | null>(null)
 const overview = ref<SupplyPoolOverview | null>(null)
 const selectedSkuIds = ref<number[]>([])
-
-const filteredProducts = computed(() => {
-  const kw = productKeyword.value.trim().toLowerCase()
-  if (!kw) return products.value
-  return products.value.filter((p) => {
-    const title = getLocalizedText(p.title).toLowerCase()
-    return title.includes(kw) || String(p.id).includes(kw) || (p.slug || '').toLowerCase().includes(kw)
-  })
-})
 
 const formatSkuSpec = (specValues?: Record<string, string>, fallbackCode?: string) => {
   if (specValues && Object.keys(specValues).length > 0) {
@@ -77,19 +72,10 @@ const isSourceCircuitOpen = (source: SupplyPoolSource) =>
 const loadInitialCatalog = async () => {
   productsLoading.value = true
   try {
-    const [prodRes, connRes] = await Promise.all([
-      adminAPI.getProducts({ page: 1, page_size: 200 }),
-      adminAPI.getSiteConnections({ page: 1, page_size: 200 }),
-    ])
-    const prodList: AdminProduct[] = prodRes.data?.data || []
-    products.value = prodList
+    const connRes = await adminAPI.getSiteConnections({ page: 1, page_size: 200 })
     connections.value = connRes.data?.data || []
-    if (!selectedProductId.value && prodList.length > 0) {
-      const firstActive = prodList.find((p) => p.is_active) || prodList[0]
-      if (firstActive) {
-        selectedProductId.value = String(firstActive.id)
-        await fetchProductOverview(firstActive.id)
-      }
+    if (selectedProductId.value > 0) {
+      await fetchProductOverview(selectedProductId.value)
     }
   } catch (err) {
     reportError(err)
@@ -113,12 +99,33 @@ const fetchProductOverview = async (productId?: number) => {
   }
 }
 
-const onSelectProduct = (val: unknown) => {
-  const str = String(val || '')
-  selectedProductId.value = str
-  if (str) {
-    fetchProductOverview(Number(str))
+const onSelectProduct = (id: number) => {
+  selectedProductId.value = id
+  if (id > 0) {
+    fetchProductOverview(id)
   }
+}
+
+const handleToggleProductExposure = async (enabled: boolean) => {
+  if (!overview.value?.product?.id) return
+  togglingProductApi.value = true
+  try {
+    await adminAPI.setProductAgentExposure(overview.value.product.id, {
+      upstream_enabled: enabled,
+    })
+    overview.value.product.upstream_enabled = enabled
+    productComboboxRef.value?.reload()
+    notifySuccess(t('supplyPool.messages.exposureUpdated'))
+  } catch (err) {
+    reportError(err)
+  } finally {
+    togglingProductApi.value = false
+  }
+}
+
+const goToAgentPricing = () => {
+  const pid = overview.value?.product?.id || selectedProductId.value
+  router.push(pid > 0 ? `/agent-pricing?product_id=${pid}` : '/agent-pricing')
 }
 
 const toggleSkuSelection = (skuId: number, checked: boolean) => {
@@ -257,6 +264,7 @@ const submitPolicyForm = async () => {
     }
     showPolicyModal.value = false
     await fetchProductOverview()
+    productComboboxRef.value?.refreshBadges()
   } catch (err) {
     reportError(err)
   } finally {
@@ -282,7 +290,7 @@ const connectionNameMap = computed(() => {
 const openSourcesModal = async (item: SupplyPoolSKUItem) => {
   activeSourceSkuItem.value = item
   candidateConnectionId.value = '__all__'
-  const specText = formatSkuSpec(item.local_sku.spec_values_json, '')
+  const specText = formatSkuSpec(item.local_sku.spec_values || item.local_sku.spec_values_json, '')
   candidateKeyword.value = specText === 'DEFAULT' ? '' : specText.split(/[（(/]/)[0]?.trim() || ''
   showSourcesModal.value = true
   await searchCandidates()
@@ -333,6 +341,7 @@ const handleAddCandidate = async (cand: SupplyPoolCandidate, tier: number) => {
     cand.already_in_pool = true
     notifySuccess(t('supplyPool.messages.sourceAdded'))
     await refreshActiveSkuItemFromOverview()
+    productComboboxRef.value?.refreshBadges()
   } catch (err) {
     reportError(err)
   } finally {
@@ -540,30 +549,36 @@ onMounted(() => {
       <!-- ==================== Tab 1: SKU 供货池配置 ==================== -->
       <TabsContent value="config" class="space-y-4 mt-4">
         <div class="rounded-lg border bg-card p-4">
-          <div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-            <div class="flex flex-1 flex-col gap-3 sm:flex-row sm:items-end">
-              <div class="w-full sm:w-64 space-y-1.5">
-                <Label>{{ t('supplyPool.productSelect.searchPlaceholder') }}</Label>
-                <Input v-model="productKeyword" :placeholder="t('supplyPool.productSelect.searchPlaceholder')" />
-              </div>
-              <div class="w-full sm:w-96 space-y-1.5">
-                <Label>{{ t('supplyPool.productSelect.label') }}</Label>
-                <Select :model-value="selectedProductId" @update:model-value="onSelectProduct">
-                  <SelectTrigger>
-                    <SelectValue :placeholder="t('supplyPool.productSelect.placeholder')" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem v-for="prod in filteredProducts" :key="prod.id" :value="String(prod.id)">
-                      #{{ prod.id }} — {{ getLocalizedText(prod.title) }}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+          <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div class="w-full lg:max-w-xl space-y-1.5">
+              <Label>{{ t('supplyPool.productSelect.label') }}</Label>
+              <ProductSearchCombobox
+                ref="productComboboxRef"
+                :model-value="selectedProductId"
+                :auto-select-first="selectedProductId <= 0"
+                :placeholder="t('supplyPool.productSelect.placeholder')"
+                @update:model-value="onSelectProduct"
+              />
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-3">
+              <div
+                v-if="overview?.product"
+                class="flex items-center gap-2 rounded-md border bg-muted/20 px-3 py-1.5 text-xs"
+              >
+                <span class="text-muted-foreground">{{ t('supplyPool.productSelect.apiExposureLabel') }}</span>
+                <Switch
+                  :model-value="Boolean(overview.product.upstream_enabled)"
+                  :disabled="togglingProductApi"
+                  @update:model-value="(v) => handleToggleProductExposure(v === true)"
+                />
+              </div>
+              <Button variant="outline" size="sm" @click="goToAgentPricing">
+                {{ t('supplyPool.productSelect.goAgentPricing') }}
+              </Button>
               <Button
                 v-if="selectedSkuIds.length > 0"
                 variant="default"
+                size="sm"
                 @click="openBatchPolicyModal"
               >
                 {{ t('supplyPool.productSelect.batchPolicy', { count: selectedSkuIds.length }) }}
@@ -598,7 +613,7 @@ onMounted(() => {
                     />
                   </td>
                   <td class="p-3">
-                    <div class="font-medium">{{ formatSkuSpec(item.local_sku.spec_values_json, item.local_sku.sku_code) }}</div>
+                    <div class="font-medium">{{ formatSkuSpec(item.local_sku.spec_values || item.local_sku.spec_values_json, item.local_sku.sku_code) }}</div>
                     <div class="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                       <span>#{{ item.local_sku.id }} · {{ item.local_sku.sku_code }}</span>
                       <span>· {{ t('supplyPool.skuTable.localAutoStock', { count: item.local_sku.auto_stock_available }) }}</span>
@@ -953,7 +968,7 @@ onMounted(() => {
             {{
               t('supplyPool.sourcesModal.title', {
                 sku: activeSourceSkuItem
-                  ? formatSkuSpec(activeSourceSkuItem.local_sku.spec_values_json, activeSourceSkuItem.local_sku.sku_code)
+                  ? formatSkuSpec(activeSourceSkuItem.local_sku.spec_values || activeSourceSkuItem.local_sku.spec_values_json, activeSourceSkuItem.local_sku.sku_code)
                   : '',
               })
             }}

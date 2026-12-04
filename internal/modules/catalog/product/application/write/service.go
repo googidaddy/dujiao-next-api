@@ -113,6 +113,7 @@ type CreateProductInput struct {
 	AffiliateRatePercent *money.Amount
 	// AffiliateRatePercentSet 表示请求是否携带了 AffiliateRatePercent 字段（含显式 null）。
 	AffiliateRatePercentSet bool
+	UpstreamEnabled         *bool
 	IsActive                *bool
 	SortOrder               int
 }
@@ -132,6 +133,7 @@ type ProductSKUInput struct {
 	AffiliateRatePercent *money.Amount
 	// AffiliateRatePercentSet 表示请求是否携带了 AffiliateRatePercent 字段（含显式 null）。
 	AffiliateRatePercentSet bool
+	UpstreamEnabled         *bool
 	IsActive                *bool
 	SortOrder               int
 }

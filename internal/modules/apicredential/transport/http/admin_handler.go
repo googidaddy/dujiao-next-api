@@ -19,6 +19,7 @@ type AdminService interface {
 	Approve(id uint) (*apicredentialdomain.ApiCredential, string, error)
 	Reject(id uint, reason string) error
 	SetActive(id uint, active bool) error
+	SetOverrideAgentTier(id uint, tierID *uint) error
 	Delete(id uint) error
 }
 
@@ -178,4 +179,31 @@ func (h *AdminHandler) DeleteApiCredential(c *gin.Context) {
 	}
 
 	response.Success(c, gin.H{"deleted": true})
+}
+
+type UpdateApiCredentialAgentTierRequest struct {
+	OverrideAgentTierID *uint `json:"override_agent_tier_id"`
+}
+
+// UpdateApiCredentialAgentTier 设置或解除某个代理凭证的手动锁定等级。
+func (h *AdminHandler) UpdateApiCredentialAgentTier(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	var req UpdateApiCredentialAgentTierRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	if err := h.service.SetOverrideAgentTier(id, req.OverrideAgentTierID); err != nil {
+		if errors.Is(err, apicredentialcontract.ErrNotFound) {
+			ginutil.RespondError(c, response.CodeNotFound, "error.api_credential_not_found", nil)
+			return
+		}
+		ginutil.RespondError(c, response.CodeInternal, "error.api_credential_update_failed", err)
+		return
+	}
+	response.Success(c, gin.H{"updated": true})
 }

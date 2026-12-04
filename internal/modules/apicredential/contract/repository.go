@@ -26,3 +26,17 @@ type Repository interface {
 	Delete(id uint) error
 	List(filter ListFilter) ([]apicredentialdomain.ApiCredential, int64, error)
 }
+
+// ApplicantEligibility 描述用户申请 API 凭证的门槛达标状态及可选文档入口。
+type ApplicantEligibility struct {
+	Eligible       bool   `json:"eligible"`
+	Threshold      string `json:"threshold"`
+	TotalSpent     string `json:"total_spent"`
+	TotalRecharged string `json:"total_recharged"`
+	ApiDocURL      string `json:"api_doc_url,omitempty"`
+}
+
+// PolicyProvider 在不耦合 user/settings 存储实现的前提下，计算申请门槛与接入文档外链。
+type PolicyProvider interface {
+	EvaluateApplicant(userID uint, hasApprovedCredential bool) (ApplicantEligibility, error)
+}

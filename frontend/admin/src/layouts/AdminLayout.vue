@@ -443,6 +443,12 @@ const navGroups = computed<NavGroup[]>(() => {
           permission: 'GET:/admin/supply-pool/plans',
         },
         {
+          label: t('admin.navItems.agentPricing'),
+          to: '/agent-pricing',
+          icon: BadgeDollarSign,
+          permission: 'GET:/admin/supply-pool/agent-tiers',
+        },
+        {
           label: t('admin.navItems.procurementOrders'),
           to: '/procurement-orders',
           icon: Truck,

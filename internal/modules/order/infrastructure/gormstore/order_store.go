@@ -480,6 +480,51 @@ func (r *Store) ListAdmin(filter ordercontract.ListFilter) ([]orderdomain.Order,
 	if filter.CreatedTo != nil {
 		query = query.Where("created_at <= ?", *filter.CreatedTo)
 	}
+	if src := strings.ToLower(strings.TrimSpace(filter.SourceType)); src != "" && src != "all" {
+		hasRefs := r.db != nil && r.db.Migrator().HasTable("downstream_order_refs")
+		switch src {
+		case "agent_api":
+			if hasRefs {
+				query = query.Where("EXISTS (SELECT 1 FROM downstream_order_refs dor WHERE dor.order_id = orders.id)")
+			} else {
+				query = query.Where("1 = 0")
+			}
+		case "reseller":
+			query = query.Where("orders.reseller_id IS NOT NULL AND orders.reseller_id > 0")
+		case "retail":
+			query = query.Where("orders.reseller_id IS NULL")
+			if hasRefs {
+				query = query.Where("NOT EXISTS (SELECT 1 FROM downstream_order_refs dor WHERE dor.order_id = orders.id)")
+			}
+		}
+	}
+	if sm := strings.ToLower(strings.TrimSpace(filter.SupplyMode)); sm != "" && sm != "all" {
+		hasPlans := r.db != nil && r.db.Migrator().HasTable("supply_pool_plans")
+		hasProcs := r.db != nil && r.db.Migrator().HasTable("procurement_orders")
+		const planMatch = "(EXISTS (SELECT 1 FROM supply_pool_plans spp WHERE spp.local_order_id = orders.id AND spp.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM orders ch JOIN supply_pool_plans spp ON spp.local_order_id = ch.id AND spp.deleted_at IS NULL WHERE ch.parent_id = orders.id AND ch.deleted_at IS NULL))"
+		const procMatch = "(EXISTS (SELECT 1 FROM procurement_orders po WHERE po.local_order_id = orders.id AND po.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM orders ch JOIN procurement_orders po ON po.local_order_id = ch.id AND po.deleted_at IS NULL WHERE ch.parent_id = orders.id AND ch.deleted_at IS NULL))"
+		switch sm {
+		case "supply_pool":
+			if hasPlans {
+				query = query.Where(planMatch)
+			} else {
+				query = query.Where("1 = 0")
+			}
+		case "mapping":
+			if hasProcs {
+				query = query.Where(procMatch)
+			} else {
+				query = query.Where("1 = 0")
+			}
+		case "local":
+			if hasPlans {
+				query = query.Where("NOT " + planMatch)
+			}
+			if hasProcs {
+				query = query.Where("NOT " + procMatch)
+			}
+		}
+	}
 
 	var total int64
 	if err := query.Session(&gorm.Session{}).Count(&total).Error; err != nil {

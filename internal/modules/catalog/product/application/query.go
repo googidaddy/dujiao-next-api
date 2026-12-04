@@ -108,15 +108,16 @@ func (s *Service) ListPublicForTenant(tenant reseller.TenantContext, resellerRep
 	return s.products.List(filter)
 }
 
-// ListForUpstreamSync 上游同步专用：可选包含已下架商品，便于下游识别下架状态
-// includeInactive=true 时返回所有未软删商品（含 is_active=false）
+// ListForUpstreamSync 上游同步专用：严格按 upstream_enabled 白名单过滤暴露商品，可选包含已下架商品便于下游感知下架状态
 func (s *Service) ListForUpstreamSync(updatedAfter *time.Time, includeInactive bool, page, pageSize int) ([]productdomain.Product, int64, error) {
+	exposedOnly := true
 	filter := productcontract.ListFilter{
-		Page:         page,
-		PageSize:     pageSize,
-		OnlyActive:   !includeInactive,
-		WithCategory: true,
-		UpdatedAfter: updatedAfter,
+		Page:            page,
+		PageSize:        pageSize,
+		OnlyActive:      !includeInactive,
+		UpstreamEnabled: &exposedOnly,
+		WithCategory:    true,
+		UpdatedAfter:    updatedAfter,
 	}
 	return s.products.List(filter)
 }

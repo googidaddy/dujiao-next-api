@@ -13,6 +13,7 @@ import (
 	settingsintegration "github.com/dujiao-next/internal/modules/settings/schema/integration"
 	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
+	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/money"
 	"github.com/dujiao-next/internal/upstream"
 	"github.com/shopspring/decimal"
@@ -20,6 +21,8 @@ import (
 
 type SettingsReader interface {
 	GetUpstreamSyncConfig(defaultInterval string) (settingsintegration.UpstreamSyncConfig, error)
+	GetApiCredentialConfig() (settingsintegration.ApiCredentialConfig, error)
+	Update(key string, value map[string]interface{}) (jsonmap.JSON, error)
 }
 
 type Options struct {
@@ -27,17 +30,19 @@ type Options struct {
 	Connections supplypoolcontract.ConnectionGateway
 	Catalog     supplypoolcontract.CatalogBridge
 	Delivery    supplypoolcontract.OrderDeliveryBridge
+	Trace       supplypoolcontract.TraceBridge
 	Queue       supplypoolcontract.TaskQueue
 	Alerts      supplypoolcontract.AlertNotifier
 	Settings    SettingsReader
 }
 
-// Service 编排智能供货池的配置、增量同步、按买方结算价库存覆盖、贪心拆单采购与异常收尾。
+// Service 编排智能供货池的配置、增量同步、按买方结算价库存覆盖、独立代理阶梯定价、贪心拆单采购与异常收尾。
 type Service struct {
 	repo        supplypoolcontract.Repository
 	connections supplypoolcontract.ConnectionGateway
 	catalog     supplypoolcontract.CatalogBridge
 	delivery    supplypoolcontract.OrderDeliveryBridge
+	trace       supplypoolcontract.TraceBridge
 	queue       supplypoolcontract.TaskQueue
 	alerts      supplypoolcontract.AlertNotifier
 	settings    SettingsReader
@@ -49,11 +54,18 @@ var (
 )
 
 func NewService(opts Options) *Service {
+	traceBridge := opts.Trace
+	if traceBridge == nil {
+		if tb, ok := opts.Catalog.(supplypoolcontract.TraceBridge); ok {
+			traceBridge = tb
+		}
+	}
 	return &Service{
 		repo:        opts.Repository,
 		connections: opts.Connections,
 		catalog:     opts.Catalog,
 		delivery:    opts.Delivery,
+		trace:       traceBridge,
 		queue:       opts.Queue,
 		alerts:      opts.Alerts,
 		settings:    opts.Settings,

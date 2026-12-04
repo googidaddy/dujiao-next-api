@@ -82,6 +82,19 @@ func (s *Service) GetUpstreamSyncConfig(fallbackInterval string) (settingsintegr
 	return settingsintegration.DecodeUpstreamSyncConfig(value, fallback), nil
 }
 
+// GetApiCredentialConfig 获取 API 凭证申请门槛与外链文档配置。
+func (s *Service) GetApiCredentialConfig() (settingsintegration.ApiCredentialConfig, error) {
+	fallback := settingsintegration.DefaultApiCredentialConfig()
+	if s == nil {
+		return fallback, nil
+	}
+	value, err := s.GetByKey(constants.SettingKeyApiCredentialConfig)
+	if err != nil {
+		return fallback, err
+	}
+	return settingsintegration.DecodeApiCredentialConfig(value, fallback), nil
+}
+
 // GetUpstreamSyncInterval 返回归一化后的同步间隔。
 func (s *Service) GetUpstreamSyncInterval(fallbackInterval string) (time.Duration, error) {
 	config, err := s.GetUpstreamSyncConfig(fallbackInterval)

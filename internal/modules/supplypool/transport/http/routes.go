@@ -20,4 +20,17 @@ func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 	admin.POST("/supply-pool/plans/:id/retry", handler.RetryShortage)
 	admin.POST("/supply-pool/plans/:id/manual-fill", handler.ManualFillShortage)
 	admin.POST("/supply-pool/plans/:id/partial-deliver", handler.DeliverPartialAndRefund)
+
+	admin.GET("/supply-pool/product-badges", handler.ListPooledProductBadges)
+	admin.GET("/supply-pool/agent-tiers", handler.ListAgentTiers)
+	admin.POST("/supply-pool/agent-tiers", handler.CreateAgentTier)
+	admin.PUT("/supply-pool/agent-tiers/:id", handler.UpdateAgentTier)
+	admin.DELETE("/supply-pool/agent-tiers/:id", handler.DeleteAgentTier)
+	admin.GET("/supply-pool/agent-matrix/:product_id", handler.GetProductAgentMatrix)
+	admin.POST("/supply-pool/agent-matrix/:product_id/prices", handler.BatchSaveAgentTierPrices)
+	admin.PUT("/supply-pool/agent-matrix/:product_id/exposure", handler.SetProductExposure)
+	admin.POST("/supply-pool/agent-exposure/batch", handler.BatchSetProductsExposure)
+	admin.GET("/supply-pool/order-trace/:order_id", handler.GetOrderTrace)
+	admin.GET("/supply-pool/credential-policy", handler.GetCredentialPolicy)
+	admin.PUT("/supply-pool/credential-policy", handler.SaveCredentialPolicy)
 }

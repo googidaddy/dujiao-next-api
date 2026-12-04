@@ -23,6 +23,7 @@ type ListFilter struct {
 	LowStockThreshold  int
 	OnlyActive         bool
 	IsActive           *bool
+	UpstreamEnabled    *bool
 	WithCategory       bool
 	UpdatedAfter       *time.Time
 }

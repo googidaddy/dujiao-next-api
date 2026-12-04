@@ -79,7 +79,8 @@ func (a orderServiceAdapter) CreateOrder(input upstreamtransport.CreateOrderInpu
 		})
 	}
 	order, err := a.orders.CreateOrder(orderapp.CreateOrderInput{
-		UserID: input.UserID, Items: items, ClientIP: input.ClientIP,
+		UserID: input.UserID, ApiCredentialID: input.ApiCredentialID, IsUpstreamAPIOrder: input.IsUpstreamAPIOrder,
+		Items: items, ClientIP: input.ClientIP,
 		ManualFormData: input.ManualFormData, SkipRiskControl: input.SkipRiskControl,
 	})
 	return order, mapOrderError(err)

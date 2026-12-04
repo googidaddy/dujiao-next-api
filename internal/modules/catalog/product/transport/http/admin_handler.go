@@ -203,6 +203,7 @@ type ProductSKURequest struct {
 	ManualStockTotal *int                   `json:"manual_stock_total"`
 	// AffiliateRatePercent 为 SKU 级返利比例；未携带表示保留现有比例，显式 null 表示继承商品/全站比例。
 	AffiliateRatePercent json.RawMessage `json:"affiliate_rate_percent"`
+	UpstreamEnabled      *bool           `json:"upstream_enabled"`
 	IsActive             *bool           `json:"is_active"`
 	SortOrder            int             `json:"sort_order"`
 }
@@ -242,6 +243,7 @@ type CreateProductRequest struct {
 	// IsAffiliateEnabled 是已废弃的旧开关，仅在未携带 affiliate_rate_percent 时生效：
 	// 升级前打开、未刷新的后台页面和旧 API 脚本只会发它，直接忽略会让「关闭返利」静默失效。
 	IsAffiliateEnabled *bool `json:"is_affiliate_enabled"`
+	UpstreamEnabled    *bool `json:"upstream_enabled"`
 	IsActive           *bool `json:"is_active"`
 	SortOrder          int   `json:"sort_order"`
 }
@@ -307,6 +309,7 @@ func toProductSKUInputs(items []ProductSKURequest) ([]productwrite.ProductSKUInp
 			ManualStockTotal:        item.ManualStockTotal,
 			AffiliateRatePercent:    rate.amount,
 			AffiliateRatePercentSet: rate.set,
+			UpstreamEnabled:         item.UpstreamEnabled,
 			IsActive:                item.IsActive,
 			SortOrder:               item.SortOrder,
 		})
@@ -356,6 +359,7 @@ func toCreateProductInput(req *CreateProductRequest) (productwrite.CreateProduct
 		PaymentChannelIDs:       req.PaymentChannelIDs,
 		AffiliateRatePercent:    rate.amount,
 		AffiliateRatePercentSet: rate.set,
+		UpstreamEnabled:         req.UpstreamEnabled,
 		IsActive:                req.IsActive,
 		SortOrder:               req.SortOrder,
 	}, nil
@@ -519,9 +523,10 @@ func (h *AdminProductHandler) UpdateProduct(c *gin.Context) {
 
 // QuickUpdateProductRequest 快速更新商品请求
 type QuickUpdateProductRequest struct {
-	IsActive   *bool `json:"is_active"`
-	SortOrder  *int  `json:"sort_order"`
-	CategoryID *uint `json:"category_id"`
+	IsActive        *bool `json:"is_active"`
+	UpstreamEnabled *bool `json:"upstream_enabled"`
+	SortOrder       *int  `json:"sort_order"`
+	CategoryID      *uint `json:"category_id"`
 }
 
 type UpdateWholesalePricesRequest struct {
@@ -573,6 +578,9 @@ func (h *AdminProductHandler) QuickUpdateProduct(c *gin.Context) {
 	fields := make(map[string]interface{})
 	if req.IsActive != nil {
 		fields["is_active"] = *req.IsActive
+	}
+	if req.UpstreamEnabled != nil {
+		fields["upstream_enabled"] = *req.UpstreamEnabled
 	}
 	if req.SortOrder != nil {
 		fields["sort_order"] = *req.SortOrder

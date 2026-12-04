@@ -16,6 +16,7 @@ import (
 // UserService 是用户中心 API 凭证接口实际使用的应用能力。
 type UserService interface {
 	GetByUserID(userID uint) (*apicredentialdomain.ApiCredential, error)
+	GetEligibility(userID uint, hasApprovedCredential bool) (apicredentialcontract.ApplicantEligibility, error)
 	Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 	RegenerateByUserID(userID uint) (string, error)
 	SetActiveByUserID(userID uint, active bool) error
@@ -42,16 +43,23 @@ func (h *UserHandler) GetMyApiCredential(c *gin.Context) {
 		return
 	}
 
+	hasApproved := cred != nil && cred.Status == constants.ApiCredentialStatusApproved
+	elig, _ := h.service.GetEligibility(userID, hasApproved)
+
 	if cred == nil {
-		response.Success(c, gin.H{"status": "none"})
+		response.Success(c, gin.H{
+			"status":      "none",
+			"eligibility": elig,
+		})
 		return
 	}
 
 	result := gin.H{
-		"id":         cred.ID,
-		"status":     cred.Status,
-		"is_active":  cred.IsActive,
-		"created_at": cred.CreatedAt,
+		"id":          cred.ID,
+		"status":      cred.Status,
+		"is_active":   cred.IsActive,
+		"created_at":  cred.CreatedAt,
+		"eligibility": elig,
 	}
 
 	if cred.Status == constants.ApiCredentialStatusRejected {
@@ -81,6 +89,8 @@ func (h *UserHandler) ApplyApiCredential(c *gin.Context) {
 	cred, err := h.service.Apply(userID)
 	if err != nil {
 		switch {
+		case errors.Is(err, apicredentialcontract.ErrThresholdNotMet):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.api_credential_threshold_not_met", nil)
 		case errors.Is(err, apicredentialcontract.ErrExists):
 			ginutil.RespondErrorWithMsg(c, response.CodeBadRequest, "API credential already exists", nil)
 		case errors.Is(err, apicredentialcontract.ErrPendingExist):

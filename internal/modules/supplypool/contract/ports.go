@@ -23,6 +23,8 @@ var (
 	ErrConnectionUnavailable = errors.New("upstream connection unavailable")
 	ErrStockInsufficient     = errors.New("supply pool profitable stock insufficient")
 	ErrInvalidInput          = errors.New("invalid supply pool input")
+	ErrAgentTierNotFound     = errors.New("agent tier not found")
+	ErrAgentTierSlugExists   = errors.New("agent tier slug already exists")
 )
 
 // StockSnapshot 单个本地 SKU 的池化库存视图。
@@ -62,6 +64,7 @@ type Repository interface {
 
 	GetPlanByID(id uint) (*supplypooldomain.PoolPlan, error)
 	GetPlanByLocalOrderID(localOrderID uint) (*supplypooldomain.PoolPlan, error)
+	ListPlansByLocalOrderIDs(orderIDs []uint) ([]supplypooldomain.PoolPlan, error)
 	ListPlans(filter PlanListFilter) ([]supplypooldomain.PoolPlan, int64, error)
 	CreatePlanWithInitialLegs(plan *supplypooldomain.PoolPlan, legs []supplypooldomain.PoolLeg) error
 	UpdatePlanFields(planID uint, expectedStatus string, updates map[string]interface{}) (bool, error)
@@ -72,6 +75,20 @@ type Repository interface {
 	ListLegsByPlanID(planID uint) ([]supplypooldomain.PoolLeg, error)
 	ListStalledLegs(status string, updatedBefore time.Time, limit int) ([]supplypooldomain.PoolLeg, error)
 	UpdateLegStatus(legID uint, fromStatus, toStatus string, updates map[string]interface{}) (bool, error)
+
+	ListAgentTiers(onlyActive bool) ([]supplypooldomain.AgentTier, error)
+	GetAgentTierByID(id uint) (*supplypooldomain.AgentTier, error)
+	GetAgentTierBySlug(slug string) (*supplypooldomain.AgentTier, error)
+	CreateAgentTier(tier *supplypooldomain.AgentTier) error
+	UpdateAgentTier(tier *supplypooldomain.AgentTier) error
+	DeleteAgentTier(id uint) error
+
+	ListAgentTierPricesByProduct(productID uint) ([]supplypooldomain.AgentTierPrice, error)
+	ListAgentTierPricesBySKUIDs(skuIDs []uint) ([]supplypooldomain.AgentTierPrice, error)
+	GetAgentTierPrice(tierID, skuID uint) (*supplypooldomain.AgentTierPrice, error)
+	BatchUpsertAgentTierPrices(items []supplypooldomain.AgentTierPrice) error
+	DeleteAgentTierPrice(tierID, skuID uint) error
+	DeleteAgentTierPricesByTier(tierID uint) error
 }
 
 // ConnectionInfo 上游连接轻量信息。
@@ -92,25 +109,28 @@ type ConnectionGateway interface {
 
 // LocalProductView 本地商品与 SKU 快照。
 type LocalProductView struct {
-	ID                  uint
-	TitleJSON           jsonmap.JSON
-	FulfillmentType     string
-	HasManualFormSchema bool
-	IsActive            bool
-	PriceAmount         money.Amount
-	CostPriceAmount     money.Amount
-	SKUs                []LocalSKUView
+	ID                  uint           `json:"id"`
+	Slug                string         `json:"slug"`
+	TitleJSON           jsonmap.JSON   `json:"title"`
+	FulfillmentType     string         `json:"fulfillment_type"`
+	HasManualFormSchema bool           `json:"has_manual_form_schema"`
+	UpstreamEnabled     bool           `json:"upstream_enabled"`
+	IsActive            bool           `json:"is_active"`
+	PriceAmount         money.Amount   `json:"price_amount"`
+	CostPriceAmount     money.Amount   `json:"cost_price_amount"`
+	SKUs                []LocalSKUView `json:"skus"`
 }
 
 type LocalSKUView struct {
-	ID                 uint
-	ProductID          uint
-	SKUCode            string
-	SpecValuesJSON     jsonmap.JSON
-	PriceAmount        money.Amount
-	CostPriceAmount    money.Amount
-	IsActive           bool
-	AutoStockAvailable int64
+	ID                 uint         `json:"id"`
+	ProductID          uint         `json:"product_id"`
+	SKUCode            string       `json:"sku_code"`
+	SpecValuesJSON     jsonmap.JSON `json:"spec_values"`
+	PriceAmount        money.Amount `json:"price_amount"`
+	CostPriceAmount    money.Amount `json:"cost_price_amount"`
+	UpstreamEnabled    bool         `json:"upstream_enabled"`
+	IsActive           bool         `json:"is_active"`
+	AutoStockAvailable int64        `json:"auto_stock_available"`
 }
 
 // CatalogBridge 提供对本地商品/SKU 价格读取与写回能力（绝不触碰规格名与上下架）。
@@ -121,6 +141,8 @@ type CatalogBridge interface {
 	CountAvailableCardSecretsBatch(skuIDs []uint) (map[uint]int64, error)
 	UpdateSKUPriceAndCost(skuID uint, price, cost money.Amount) error
 	RecalcProductMinPrice(productID uint) error
+	SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool) error
+	BatchSetProductsUpstreamEnabled(productIDs []uint, enabled bool) (int64, error)
 }
 
 // LocalOrderSnapshot 供货池派单所需的本地叶子订单快照。
@@ -203,10 +225,132 @@ type PoolCallbackHandler interface {
 	HandleUpstreamCallback(connectionID uint, downstreamOrderNo string, upstreamOrderID uint, upstreamStatus string, fulfillment *CallbackFulfillment) error
 }
 
-// StockOverlayProvider 为前台/代理端目录提供库存覆盖与下单前预检的窄契约。
+// StockOverlayProvider 为前台/代理端目录提供库存覆盖、独立代理阶梯结算价与下单前预检的窄契约。
 type StockOverlayProvider interface {
 	ResolveStockForRetail(localSKUIDs []uint) (map[uint]StockSnapshot, error)
 	ResolveStockForAgent(localSKUIDs []uint, agentUnitPrices map[uint]decimal.Decimal) (map[uint]StockSnapshot, error)
 	HasActivePooledSKU(productID uint) (bool, error)
 	CheckOrderEligibility(ctx context.Context, localSKUID uint, quantity int, buyerUnitPrice decimal.Decimal) (pooled bool, err error)
+	ResolveAgentCatalogPrice(userID, credentialID, productID, skuID uint, basePrice decimal.Decimal, userExclusivePrice decimal.Decimal, hasUserExclusive bool) (price decimal.Decimal, hit bool)
+	ResolveAgentOrderPrice(userID, credentialID, productID, skuID uint, basePrice decimal.Decimal, userExclusivePrice decimal.Decimal, hasUserExclusive bool) (price decimal.Decimal, tierID uint, tierName string, source string)
+}
+
+// AgentBuyerContext 封装认证代理商的消费/充值进度与特批锁定等级信息。
+type AgentBuyerContext struct {
+	UserID              uint
+	Email               string
+	TotalSpent          decimal.Decimal
+	TotalRecharged      decimal.Decimal
+	CredentialID        uint
+	CredentialActive    bool
+	OverrideAgentTierID *uint
+}
+
+// OrderTraceSummary 用于管理后台订单列表单页批量渲染上下游代理与供货池胶囊标签。
+type OrderTraceSummary struct {
+	OrderID            uint     `json:"order_id"`
+	SourceType         string   `json:"source_type"` // retail | agent_api | reseller
+	ApiCredentialID    uint     `json:"api_credential_id,omitempty"`
+	DownstreamOrderNo  string   `json:"downstream_order_no,omitempty"`
+	CallbackStatus     string   `json:"callback_status,omitempty"`
+	AgentTierName      string   `json:"agent_tier_name,omitempty"`
+	ResellerDomain     string   `json:"reseller_domain,omitempty"`
+	SupplyMode         string   `json:"supply_mode"` // local | supply_pool | mapping
+	SupplyPlanStatus   string   `json:"supply_plan_status,omitempty"`
+	SupplyLegCount     int      `json:"supply_leg_count,omitempty"`
+	SupplyConnections  []string `json:"supply_connections,omitempty"`
+	ActualSupplyCost   string   `json:"actual_supply_cost,omitempty"`
+	EstimatedNetProfit string   `json:"estimated_net_profit,omitempty"`
+}
+
+// OrderTraceLegView 详情弹窗展示的单条上游采购分片。
+type OrderTraceLegView struct {
+	ID                uint   `json:"id"`
+	ConnectionID      uint   `json:"connection_id"`
+	ConnectionName    string `json:"connection_name"`
+	SourceTitle       string `json:"source_title"`
+	Tier              int    `json:"tier"`
+	Quantity          int    `json:"quantity"`
+	ExpectedUnitCost  string `json:"expected_unit_cost"`
+	DownstreamOrderNo string `json:"downstream_order_no"`
+	UpstreamOrderNo   string `json:"upstream_order_no,omitempty"`
+	UpstreamAmount    string `json:"upstream_amount"`
+	UpstreamCurrency  string `json:"upstream_currency,omitempty"`
+	Status            string `json:"status"`
+	ErrorMessage      string `json:"error_message,omitempty"`
+	UpdatedAt         string `json:"updated_at"`
+}
+
+// OrderTracePlanView 详情弹窗展示的单个叶子订单供货池计划与竞标快照。
+type OrderTracePlanView struct {
+	PlanID            uint                               `json:"plan_id"`
+	LocalOrderID      uint                               `json:"local_order_id"`
+	LocalOrderNo      string                             `json:"local_order_no"`
+	LocalSKUID        uint                               `json:"local_sku_id"`
+	Status            string                             `json:"status"`
+	TotalQuantity     int                                `json:"total_quantity"`
+	FulfilledQuantity int                                `json:"fulfilled_quantity"`
+	LocalAutoQuantity int                                `json:"local_auto_quantity"`
+	ManualQuantity    int                                `json:"manual_quantity"`
+	LocalSellTotal    string                             `json:"local_sell_total"`
+	ActualCostTotal   string                             `json:"actual_cost_total"`
+	ShortageReason    string                             `json:"shortage_reason,omitempty"`
+	DecisionSnapshot  *supplypooldomain.DecisionSnapshot `json:"decision_snapshot,omitempty"`
+	Legs              []OrderTraceLegView                `json:"legs"`
+}
+
+// OrderTraceMappingView 兼容旧版 1:1 映射采购单的穿透视图。
+type OrderTraceMappingView struct {
+	ProcurementID    uint   `json:"procurement_id"`
+	ConnectionID     uint   `json:"connection_id"`
+	ConnectionName   string `json:"connection_name"`
+	UpstreamOrderNo  string `json:"upstream_order_no"`
+	UpstreamAmount   string `json:"upstream_amount"`
+	UpstreamCurrency string `json:"upstream_currency"`
+	LocalSellAmount  string `json:"local_sell_amount"`
+	Status           string `json:"status"`
+	ErrorMessage     string `json:"error_message,omitempty"`
+}
+
+// OrderTraceDownstreamView 详情弹窗展示的下游买方/代理商节点视图。
+type OrderTraceDownstreamView struct {
+	SourceType         string     `json:"source_type"` // retail | agent_api | reseller
+	UserID             uint       `json:"user_id,omitempty"`
+	BuyerEmail         string     `json:"buyer_email,omitempty"`
+	ApiCredentialID    uint       `json:"api_credential_id,omitempty"`
+	ApiKeyPrefix       string     `json:"api_key_prefix,omitempty"`
+	AgentTierName      string     `json:"agent_tier_name,omitempty"`
+	PricingHitSource   string     `json:"pricing_hit_source,omitempty"`
+	DownstreamOrderNo  string     `json:"downstream_order_no,omitempty"`
+	TraceID            string     `json:"trace_id,omitempty"`
+	CallbackURL        string     `json:"callback_url,omitempty"`
+	CallbackStatus     string     `json:"callback_status,omitempty"`
+	CallbackRetryCount int        `json:"callback_retry_count,omitempty"`
+	LastCallbackAt     *time.Time `json:"last_callback_at,omitempty"`
+	ResellerID         *uint      `json:"reseller_id,omitempty"`
+	ResellerDomain     string     `json:"reseller_domain,omitempty"`
+}
+
+// OrderTraceView 详情弹窗完整的「上游供货 -> 本站结算 -> 下游买方」三方穿透拓扑数据。
+type OrderTraceView struct {
+	OrderID          uint                     `json:"order_id"`
+	OrderNo          string                   `json:"order_no"`
+	Currency         string                   `json:"currency"`
+	SupplyMode       string                   `json:"supply_mode"` // local | supply_pool | mapping
+	PaidAmount       string                   `json:"paid_amount"`
+	RefundedAmount   string                   `json:"refunded_amount"`
+	PaymentFeeAmount string                   `json:"payment_fee_amount"`
+	ActualSupplyCost string                   `json:"actual_supply_cost"`
+	NetProfit        string                   `json:"net_profit"`
+	ProfitMarginPct  string                   `json:"profit_margin_pct"`
+	Plans            []OrderTracePlanView     `json:"plans,omitempty"`
+	Mappings         []OrderTraceMappingView  `json:"mappings,omitempty"`
+	Downstream       OrderTraceDownstreamView `json:"downstream"`
+}
+
+// TraceBridge 为供货池与订单模块提供代理身份读取与订单全链路穿透聚合能力。
+type TraceBridge interface {
+	GetAgentBuyerContext(userID, credentialID uint) (*AgentBuyerContext, error)
+	ListOrderTraceSummaries(orderIDs []uint, connNames map[uint]string, tiers []supplypooldomain.AgentTier) (map[uint]OrderTraceSummary, error)
+	GetOrderTraceBundle(orderID uint, connNames map[uint]string, tiers []supplypooldomain.AgentTier) (*OrderTraceView, error)
 }

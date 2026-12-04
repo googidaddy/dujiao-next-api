@@ -12,6 +12,8 @@ type ListFilter struct {
 	OrderNo        string
 	GuestEmail     string
 	ProductKeyword string
+	SourceType     string
+	SupplyMode     string
 	CreatedFrom    *time.Time
 	CreatedTo      *time.Time
 	SortBy         string
@@ -35,6 +37,8 @@ type RefundRecordListFilter struct {
 	OrderNo        string
 	GuestEmail     string
 	ProductKeyword string
+	SourceType     string
+	SupplyMode     string
 	CreatedFrom    *time.Time
 	CreatedTo      *time.Time
 }

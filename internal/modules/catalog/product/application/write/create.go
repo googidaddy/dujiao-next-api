@@ -32,6 +32,10 @@ func (s *WriteService) Create(input CreateProductInput) (*productdomain.Product,
 	if input.IsActive != nil {
 		isActive = *input.IsActive
 	}
+	upstreamEnabled := false
+	if input.UpstreamEnabled != nil {
+		upstreamEnabled = *input.UpstreamEnabled
+	}
 	if err := validateProductAffiliateRate(input.AffiliateRatePercent); err != nil {
 		return nil, err
 	}
@@ -124,6 +128,7 @@ func (s *WriteService) Create(input CreateProductInput) (*productdomain.Product,
 		ManualStockSold:      0,
 		PaymentChannelIDs:    productdomain.EncodePaymentChannelIDs(paymentChannelIDs),
 		AffiliateRatePercent: input.AffiliateRatePercent,
+		UpstreamEnabled:      upstreamEnabled,
 		IsActive:             isActive,
 		SortOrder:            input.SortOrder,
 	}

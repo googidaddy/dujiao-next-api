@@ -21,6 +21,7 @@ import (
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
 	siteconnectiondomain "github.com/dujiao-next/internal/modules/siteconnection/domain"
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	"github.com/dujiao-next/internal/shared/money"
 	upstreamadapter "github.com/dujiao-next/internal/upstream"
 
@@ -147,7 +148,7 @@ func (s formTestProducts) GetByID(string) (*productdomain.Product, error) {
 type formTestSKUs struct{}
 
 func (formTestSKUs) GetByID(uint) (*productdomain.ProductSKU, error) {
-	return &productdomain.ProductSKU{ID: 19, ProductID: 18, IsActive: true}, nil
+	return &productdomain.ProductSKU{ID: 19, ProductID: 18, IsActive: true, UpstreamEnabled: true}, nil
 }
 
 type formTestOrders struct {
@@ -184,7 +185,7 @@ func TestCreateOrderPassesManualFormDataForAllFulfillmentTypes(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			orders := &formTestOrders{}
 			handler := &Handler{Dependencies: Dependencies{
-				ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, FulfillmentType: kind}},
+				ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, UpstreamEnabled: true, FulfillmentType: kind}},
 				SKUs:              formTestSKUs{}, Orders: orders, Payments: formTestPayments{},
 				DownstreamRefs: formTestRefs{}, Settings: formTestSettings{},
 			}}
@@ -225,7 +226,7 @@ func TestCreateOrderRecreatesWhenSameDownstreamNoWasCanceled(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	orders := &canceledRefOrders{}
 	handler := &Handler{Dependencies: Dependencies{
-		ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, FulfillmentType: constants.FulfillmentTypeAuto}},
+		ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, UpstreamEnabled: true, FulfillmentType: constants.FulfillmentTypeAuto}},
 		SKUs:              formTestSKUs{}, Orders: orders, Payments: formTestPayments{},
 		DownstreamRefs: existingRefs{}, Settings: formTestSettings{},
 	}}
@@ -279,25 +280,53 @@ func (l catalogPriceLevels) ResolveCatalogPrice(book memberlevelapp.UserPriceBoo
 	return best, hit, exclusive
 }
 
-// 上游目录价口径必须与下单一致：专属价与会员等级价取更低者。
-// 专属价比会员价贵时必须让会员价胜出，否则用户会比没有专属价时付得更多。
+type stubAgentPool struct {
+	supplypoolcontract.StockOverlayProvider
+	agentTierPrice decimal.Decimal
+	hasTier        bool
+}
+
+func (s stubAgentPool) ResolveStockForAgent([]uint, map[uint]decimal.Decimal) (map[uint]supplypoolcontract.StockSnapshot, error) {
+	return nil, nil
+}
+
+func (s stubAgentPool) ResolveAgentCatalogPrice(_, _, _, _ uint, base decimal.Decimal, userExclusive decimal.Decimal, hasUserExclusive bool) (decimal.Decimal, bool) {
+	best := base
+	hit := false
+	if s.hasTier && s.agentTierPrice.IsPositive() && s.agentTierPrice.LessThan(best) {
+		best = s.agentTierPrice
+		hit = true
+	}
+	if hasUserExclusive && userExclusive.IsPositive() && userExclusive.LessThan(best) {
+		best = userExclusive
+		hit = true
+	}
+	return best, hit
+}
+
+// 上游目录价口径必须与下单一致：专属价与独立代理阶梯价取更低者，且与站内零售会员等级完全隔离。
 func TestUpstreamCatalogPriceTakesLowerOfUserPriceAndLevelPrice(t *testing.T) {
 	product := productdomain.Product{
-		ID:          18,
-		PriceAmount: money.FromDecimal(decimal.NewFromInt(100)),
+		ID:              18,
+		IsActive:        true,
+		UpstreamEnabled: true,
+		PriceAmount:     money.FromDecimal(decimal.NewFromInt(100)),
 		SKUs: []productdomain.ProductSKU{{
-			ID: 19, ProductID: 18, IsActive: true,
+			ID: 19, ProductID: 18, IsActive: true, UpstreamEnabled: true,
 			PriceAmount: money.FromDecimal(decimal.NewFromInt(100)),
 		}},
 	}
 
-	t.Run("user price below level price wins", func(t *testing.T) {
-		handler := &Handler{Dependencies: Dependencies{MemberLevels: catalogPriceLevels{
-			userPrice:  decimal.RequireFromString("85"),
-			levelPrice: decimal.RequireFromString("90"),
-		}}}
+	t.Run("user price below agent tier price wins", func(t *testing.T) {
+		handler := &Handler{Dependencies: Dependencies{
+			MemberLevels: catalogPriceLevels{
+				userPrice:  decimal.RequireFromString("85"),
+				levelPrice: decimal.RequireFromString("70"), // 站内零售会员价不得渗入代理 API
+			},
+			SupplyPool: stubAgentPool{agentTierPrice: decimal.RequireFromString("90"), hasTier: true},
+		}}
 		book, _ := handler.MemberLevels.LoadUserPriceBook(7)
-		hit := handler.toUpstreamProductWithMemberPrice(product, book, 3, nil)
+		hit := handler.toUpstreamProductWithMemberPrice(product, book, 7, 1, nil)
 		if hit.PriceAmount != "85.00" || hit.MemberPrice != "85.00" || hit.OriginalPrice != "100.00" {
 			t.Fatalf("product price = %s/%s/%s, want 85.00/85.00/100.00", hit.PriceAmount, hit.MemberPrice, hit.OriginalPrice)
 		}
@@ -306,51 +335,67 @@ func TestUpstreamCatalogPriceTakesLowerOfUserPriceAndLevelPrice(t *testing.T) {
 		}
 	})
 
-	t.Run("user price above level price loses to the level price", func(t *testing.T) {
-		handler := &Handler{Dependencies: Dependencies{MemberLevels: catalogPriceLevels{
-			userPrice:  decimal.RequireFromString("95"),
-			levelPrice: decimal.RequireFromString("90"),
-		}}}
+	t.Run("user price above agent tier price loses to the agent tier price", func(t *testing.T) {
+		handler := &Handler{Dependencies: Dependencies{
+			MemberLevels: catalogPriceLevels{
+				userPrice:  decimal.RequireFromString("95"),
+				levelPrice: decimal.RequireFromString("70"),
+			},
+			SupplyPool: stubAgentPool{agentTierPrice: decimal.RequireFromString("90"), hasTier: true},
+		}}
 		book, _ := handler.MemberLevels.LoadUserPriceBook(7)
-		got := handler.toUpstreamProductWithMemberPrice(product, book, 3, nil)
+		got := handler.toUpstreamProductWithMemberPrice(product, book, 7, 1, nil)
 		if got.PriceAmount != "90.00" || got.SKUs[0].PriceAmount != "90.00" {
-			t.Fatalf("price = %s/%s, want the cheaper level price 90.00", got.PriceAmount, got.SKUs[0].PriceAmount)
+			t.Fatalf("price = %s/%s, want the cheaper agent tier price 90.00", got.PriceAmount, got.SKUs[0].PriceAmount)
 		}
 	})
 
-	t.Run("user price alone applies when there is no level", func(t *testing.T) {
-		handler := &Handler{Dependencies: Dependencies{MemberLevels: catalogPriceLevels{
-			userPrice:  decimal.RequireFromString("95"),
-			levelPrice: decimal.RequireFromString("90"),
-		}}}
+	t.Run("user price alone applies when there is no agent tier", func(t *testing.T) {
+		handler := &Handler{Dependencies: Dependencies{
+			MemberLevels: catalogPriceLevels{userPrice: decimal.RequireFromString("95")},
+			SupplyPool:   stubAgentPool{hasTier: false},
+		}}
 		book, _ := handler.MemberLevels.LoadUserPriceBook(7)
-		got := handler.toUpstreamProductWithMemberPrice(product, book, 0, nil)
+		got := handler.toUpstreamProductWithMemberPrice(product, book, 7, 1, nil)
 		if got.PriceAmount != "95.00" || got.SKUs[0].PriceAmount != "95.00" {
 			t.Fatalf("price = %s/%s, want user price 95.00", got.PriceAmount, got.SKUs[0].PriceAmount)
 		}
 	})
 
-	t.Run("level price applies to a user without a user price", func(t *testing.T) {
-		handler := &Handler{Dependencies: Dependencies{MemberLevels: catalogPriceLevels{
-			userPrice:  decimal.RequireFromString("95"),
-			levelPrice: decimal.RequireFromString("90"),
-		}}}
+	t.Run("agent tier price applies to an agent without a user price", func(t *testing.T) {
+		handler := &Handler{Dependencies: Dependencies{
+			MemberLevels: catalogPriceLevels{userPrice: decimal.RequireFromString("95")},
+			SupplyPool:   stubAgentPool{agentTierPrice: decimal.RequireFromString("90"), hasTier: true},
+		}}
 		book, _ := handler.MemberLevels.LoadUserPriceBook(8)
-		got := handler.toUpstreamProductWithMemberPrice(product, book, 3, nil)
+		got := handler.toUpstreamProductWithMemberPrice(product, book, 8, 1, nil)
 		if got.PriceAmount != "90.00" || got.SKUs[0].PriceAmount != "90.00" {
-			t.Fatalf("level fallback price = %s/%s, want 90.00", got.PriceAmount, got.SKUs[0].PriceAmount)
+			t.Fatalf("agent tier fallback price = %s/%s, want 90.00", got.PriceAmount, got.SKUs[0].PriceAmount)
 		}
 	})
 
-	t.Run("no discount at all", func(t *testing.T) {
-		handler := &Handler{Dependencies: Dependencies{MemberLevels: catalogPriceLevels{
-			userPrice:  decimal.RequireFromString("95"),
-			levelPrice: decimal.RequireFromString("90"),
-		}}}
+	t.Run("no discount at all ignores storefront member level", func(t *testing.T) {
+		handler := &Handler{Dependencies: Dependencies{
+			MemberLevels: catalogPriceLevels{levelPrice: decimal.RequireFromString("70")},
+			SupplyPool:   stubAgentPool{hasTier: false},
+		}}
 		book, _ := handler.MemberLevels.LoadUserPriceBook(8)
-		none := handler.toUpstreamProductWithMemberPrice(product, book, 0, nil)
+		none := handler.toUpstreamProductWithMemberPrice(product, book, 8, 1, nil)
 		if none.PriceAmount != "100.00" || none.MemberPrice != "" || none.SKUs[0].PriceAmount != "100.00" {
 			t.Fatalf("no discount price = %s member=%q, want 100.00 and empty", none.PriceAmount, none.MemberPrice)
+		}
+	})
+
+	t.Run("unexposed product is rejected on CreateOrder", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		handler := &Handler{Dependencies: Dependencies{
+			ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, UpstreamEnabled: false, FulfillmentType: constants.FulfillmentTypeAuto}},
+			SKUs:              formTestSKUs{}, Orders: &formTestOrders{}, Payments: formTestPayments{},
+			DownstreamRefs: formTestRefs{}, Settings: formTestSettings{},
+		}}
+		rec := postDownstreamOrder(handler, "UNEXPOSED-1")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for unexposed product, got %d body=%s", rec.Code, rec.Body.String())
 		}
 	})
 }
@@ -430,7 +475,7 @@ func TestCreateOrderConcurrentSameDownstreamNoCreatesOnce(t *testing.T) {
 	orders := &idempotencyOrders{}
 	payments := &countingPayments{}
 	handler := &Handler{Dependencies: Dependencies{
-		ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, FulfillmentType: constants.FulfillmentTypeAuto}},
+		ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, UpstreamEnabled: true, FulfillmentType: constants.FulfillmentTypeAuto}},
 		SKUs:              formTestSKUs{}, Orders: orders, Payments: payments,
 		DownstreamRefs: &idempotencyRefs{refs: map[string]*downstreamcallbackdomain.OrderRef{}}, Settings: formTestSettings{},
 	}}
@@ -467,7 +512,7 @@ func TestCreateOrderStopsBeforePaymentWhenRefCreateFails(t *testing.T) {
 	orders := &idempotencyOrders{}
 	payments := &countingPayments{}
 	handler := &Handler{Dependencies: Dependencies{
-		ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, FulfillmentType: constants.FulfillmentTypeAuto}},
+		ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, UpstreamEnabled: true, FulfillmentType: constants.FulfillmentTypeAuto}},
 		SKUs:              formTestSKUs{}, Orders: orders, Payments: payments,
 		DownstreamRefs: &idempotencyRefs{createErr: errors.New("db down")}, Settings: formTestSettings{},
 	}}

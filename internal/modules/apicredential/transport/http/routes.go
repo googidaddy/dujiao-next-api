@@ -8,6 +8,7 @@ func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 	admin.POST("/api-credentials/:id/approve", handler.ApproveApiCredential)
 	admin.POST("/api-credentials/:id/reject", handler.RejectApiCredential)
 	admin.PUT("/api-credentials/:id/status", handler.UpdateApiCredentialStatus)
+	admin.PUT("/api-credentials/:id/agent-tier", handler.UpdateApiCredentialAgentTier)
 	admin.DELETE("/api-credentials/:id", handler.DeleteApiCredential)
 }
 

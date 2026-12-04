@@ -73,10 +73,10 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		productQuantityTotals[item.ProductID] += item.Quantity
 	}
 
-	// 解析用户会员等级
+	// 解析用户会员等级（仅站内零售单使用；API 代理订单与站内会员体系完全物理隔离）
 	var userMemberLevelID uint
 	var memberLevelIDSnapshot *uint
-	if !resellerOrder && input.UserID > 0 && s.userRepo != nil {
+	if !resellerOrder && !input.IsUpstreamAPIOrder && input.UserID > 0 && s.userRepo != nil {
 		user, _ := s.userRepo.GetByID(input.UserID)
 		if user != nil && user.MemberLevelID > 0 {
 			userMemberLevelID = user.MemberLevelID
@@ -86,7 +86,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 	}
 
 	var promotionService *promotionapp.Service
-	if !resellerOrder {
+	if !resellerOrder && !input.IsUpstreamAPIOrder {
 		promotionService = promotionapp.NewService(s.promotionRepo)
 	}
 
@@ -115,6 +115,9 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		if product == nil || !product.IsActive {
 			return nil, ErrProductNotAvailable
 		}
+		if input.IsUpstreamAPIOrder && !product.UpstreamEnabled {
+			return nil, ErrProductNotAvailable
+		}
 		if err := productdomain.ValidatePurchaseQuantity(product, item.Quantity); err != nil {
 			return nil, err
 		}
@@ -129,6 +132,9 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		if err != nil {
 			return nil, err
 		}
+		if input.IsUpstreamAPIOrder && !sku.UpstreamEnabled {
+			return nil, ErrProductSKUInvalid
+		}
 
 		productCurrency := currency
 		basePrice := sku.PriceAmount.Decimal.Round(2)
@@ -142,80 +148,108 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			userUnitPrice, userPriceHit = userPriceBook.Resolve(product.ID, sku.ID, basePrice)
 		}
 
-		// 1. 计算活动价
-		priceCarrier := *product
-		priceCarrier.PriceAmount = sku.PriceAmount
 		var promotion *promotiondomain.Promotion
-		promoUnitPriceAmount := basePrice
-		if promotionService != nil {
-			var promoUnitPrice money.Amount
-			promotion, promoUnitPrice, err = promotionService.ApplyPromotion(&priceCarrier, item.Quantity)
-			if err != nil {
-				return nil, err
-			}
-			promoUnitPriceAmount = promoUnitPrice.Decimal.Round(2)
-		}
-
-		// 2. 活动价与批发价取更优单价，避免两个商品级阶梯价叠加造成不可预期折扣。
-		unitPriceAmount := promoUnitPriceAmount
+		unitPriceAmount := basePrice
 		promotionDiscount := decimal.Zero
-		if promotion != nil && basePrice.GreaterThan(promoUnitPriceAmount) {
-			promotionDiscount = basePrice.Sub(promoUnitPriceAmount).
-				Mul(decimal.NewFromInt(int64(item.Quantity))).
-				Round(2)
-		}
-
-		wholesaleMatchQuantity := productQuantityTotals[item.ProductID]
-		if wholesaleMatchQuantity <= 0 {
-			wholesaleMatchQuantity = item.Quantity
-		}
-		var wholesaleUnitPrice decimal.Decimal
 		wholesaleDiscount := decimal.Zero
-		wholesaleMatched := false
-		if !resellerOrder {
-			wholesaleUnitPrice, wholesaleDiscount, wholesaleMatched = productdomain.ResolveWholesaleUnitPriceForSKU(product, basePrice, sku.ID, sku.SKUCode, wholesaleMatchQuantity, item.Quantity)
-		}
-		if wholesaleMatched && wholesaleUnitPrice.LessThan(unitPriceAmount) {
-			unitPriceAmount = wholesaleUnitPrice
-			promotion = nil
-			promotionDiscount = decimal.Zero
-		} else {
-			wholesaleDiscount = decimal.Zero
-		}
-
-		// 3. 在已命中的商品级优惠单价基础上应用会员价。
 		itemMemberDiscount := decimal.Zero
-		if !resellerOrder && userMemberLevelID > 0 && s.memberLevelService != nil {
-			memberUnitPrice, _ := s.memberLevelService.ResolveMemberPrice(userMemberLevelID, product.ID, sku.ID, unitPriceAmount)
-			if memberUnitPrice.LessThan(unitPriceAmount) {
-				itemMemberDiscount = unitPriceAmount.Sub(memberUnitPrice).
+		var agentTierID uint
+		var agentTierName string
+		var agentPriceSource string
+
+		if input.IsUpstreamAPIOrder {
+			// API 代理订单：不享受站内零售活动价、数量批发价或会员等级折扣，严格走「用户专属价 > 独立代理阶梯价 > 零售基准价」
+			if s.supplyPoolService != nil {
+				unitPriceAmount, agentTierID, agentTierName, agentPriceSource = s.supplyPoolService.ResolveAgentOrderPrice(
+					input.UserID,
+					input.ApiCredentialID,
+					product.ID,
+					sku.ID,
+					basePrice,
+					userUnitPrice,
+					userPriceHit,
+				)
+			} else if userPriceHit && userUnitPrice.LessThan(basePrice) {
+				unitPriceAmount = userUnitPrice
+				agentPriceSource = "user_exclusive"
+			} else {
+				agentPriceSource = "retail"
+			}
+			if unitPriceAmount.LessThan(basePrice) {
+				itemMemberDiscount = basePrice.Sub(unitPriceAmount).
 					Mul(decimal.NewFromInt(int64(item.Quantity))).
 					Round(2)
-				unitPriceAmount = memberUnitPrice
 			}
-		}
+		} else {
+			// 1. 计算活动价
+			priceCarrier := *product
+			priceCarrier.PriceAmount = sku.PriceAmount
+			promoUnitPriceAmount := basePrice
+			if promotionService != nil {
+				var promoUnitPrice money.Amount
+				promotion, promoUnitPrice, err = promotionService.ApplyPromotion(&priceCarrier, item.Quantity)
+				if err != nil {
+					return nil, err
+				}
+				promoUnitPriceAmount = promoUnitPrice.Decimal.Round(2)
+			}
 
-		// 4. 用户专属一口价：只有比上面算出的最终单价更低时才生效。
-		// 一口价不与活动价、批发价、会员等级价叠加，命中后把本行的三项商品级优惠清零，
-		// 差额统一记入会员优惠，保持 原价 - 优惠 = 实付 的账目口径。
-		if userPriceHit && userUnitPrice.LessThan(unitPriceAmount) {
-			unitPriceAmount = userUnitPrice
-			promotion = nil
-			promotionDiscount = decimal.Zero
-			wholesaleDiscount = decimal.Zero
-			itemMemberDiscount = basePrice.Sub(userUnitPrice).
-				Mul(decimal.NewFromInt(int64(item.Quantity))).
-				Round(2)
+			// 2. 活动价与批发价取更优单价，避免两个商品级阶梯价叠加造成不可预期折扣。
+			unitPriceAmount = promoUnitPriceAmount
+			if promotion != nil && basePrice.GreaterThan(promoUnitPriceAmount) {
+				promotionDiscount = basePrice.Sub(promoUnitPriceAmount).
+					Mul(decimal.NewFromInt(int64(item.Quantity))).
+					Round(2)
+			}
+
+			wholesaleMatchQuantity := productQuantityTotals[item.ProductID]
+			if wholesaleMatchQuantity <= 0 {
+				wholesaleMatchQuantity = item.Quantity
+			}
+			var wholesaleUnitPrice decimal.Decimal
+			wholesaleMatched := false
+			if !resellerOrder {
+				wholesaleUnitPrice, wholesaleDiscount, wholesaleMatched = productdomain.ResolveWholesaleUnitPriceForSKU(product, basePrice, sku.ID, sku.SKUCode, wholesaleMatchQuantity, item.Quantity)
+			}
+			if wholesaleMatched && wholesaleUnitPrice.LessThan(unitPriceAmount) {
+				unitPriceAmount = wholesaleUnitPrice
+				promotion = nil
+				promotionDiscount = decimal.Zero
+			} else {
+				wholesaleDiscount = decimal.Zero
+			}
+
+			// 3. 在已命中的商品级优惠单价基础上应用会员价。
+			if !resellerOrder && userMemberLevelID > 0 && s.memberLevelService != nil {
+				memberUnitPrice, _ := s.memberLevelService.ResolveMemberPrice(userMemberLevelID, product.ID, sku.ID, unitPriceAmount)
+				if memberUnitPrice.LessThan(unitPriceAmount) {
+					itemMemberDiscount = unitPriceAmount.Sub(memberUnitPrice).
+						Mul(decimal.NewFromInt(int64(item.Quantity))).
+						Round(2)
+					unitPriceAmount = memberUnitPrice
+				}
+			}
+
+			// 4. 用户专属一口价：只有比上面算出的最终单价更低时才生效。
+			if userPriceHit && userUnitPrice.LessThan(unitPriceAmount) {
+				unitPriceAmount = userUnitPrice
+				promotion = nil
+				promotionDiscount = decimal.Zero
+				wholesaleDiscount = decimal.Zero
+				itemMemberDiscount = basePrice.Sub(userUnitPrice).
+					Mul(decimal.NewFromInt(int64(item.Quantity))).
+					Round(2)
+			}
+
+			// 5. 兼容活动规则命中但未形成实际优惠的情况
+			if promotion != nil && promotionDiscount.IsZero() && !basePrice.GreaterThan(promoUnitPriceAmount) {
+				promotion = nil
+			}
 		}
 
 		promotionDiscountAmount = promotionDiscountAmount.Add(promotionDiscount).Round(2)
 		wholesaleDiscountAmount = wholesaleDiscountAmount.Add(wholesaleDiscount).Round(2)
 		memberDiscountAmount = memberDiscountAmount.Add(itemMemberDiscount).Round(2)
-
-		// 5. 兼容活动规则命中但未形成实际优惠的情况
-		if promotion != nil && promotionDiscount.IsZero() && !basePrice.GreaterThan(promoUnitPriceAmount) {
-			promotion = nil
-		}
 
 		if unitPriceAmount.LessThanOrEqual(decimal.Zero) || productCurrency == "" {
 			return nil, ErrProductPriceInvalid
@@ -291,16 +325,29 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			noPromotionSeen = true
 		}
 
+		skuSnapshot := jsonmap.JSON{
+			"sku_id":      sku.ID,
+			"sku_code":    sku.SKUCode,
+			"spec_values": sku.SpecValuesJSON,
+			"image":       firstProductImage(product.Images),
+		}
+		if input.IsUpstreamAPIOrder {
+			if agentTierID > 0 {
+				skuSnapshot["agent_tier_id"] = agentTierID
+			}
+			if agentTierName != "" {
+				skuSnapshot["agent_tier_name"] = agentTierName
+			}
+			if agentPriceSource != "" {
+				skuSnapshot["agent_price_source"] = agentPriceSource
+			}
+		}
+
 		orderItem := orderdomain.OrderItem{
-			ProductID: product.ID,
-			SKUID:     sku.ID,
-			TitleJSON: product.TitleJSON,
-			SKUSnapshotJSON: jsonmap.JSON{
-				"sku_id":      sku.ID,
-				"sku_code":    sku.SKUCode,
-				"spec_values": sku.SpecValuesJSON,
-				"image":       firstProductImage(product.Images),
-			},
+			ProductID:                    product.ID,
+			SKUID:                        sku.ID,
+			TitleJSON:                    product.TitleJSON,
+			SKUSnapshotJSON:              skuSnapshot,
 			Tags:                         product.Tags,
 			OriginalUnitPrice:            money.FromDecimal(basePrice),
 			UnitPrice:                    money.FromDecimal(unitPriceAmount),

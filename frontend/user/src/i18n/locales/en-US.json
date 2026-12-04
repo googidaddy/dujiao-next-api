@@ -1030,7 +1030,13 @@
       "enabled": "API enabled.",
       "disabled": "API disabled.",
       "toggleFailed": "Operation failed, please try again later.",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "viewApiDoc": "API Documentation",
+      "thresholdTitle": "Reach {amount} in cumulative spend or recharge to unlock API application",
+      "thresholdDesc": "Meeting either requirement unlocks API agent application ({remaining} remaining on your closest track). Approved credentials remain permanently valid.",
+      "spentProgress": "Cumulative Spend",
+      "rechargeProgress": "Cumulative Recharge",
+      "goRecharge": "Top Up Wallet"
     }
   },
   "auth": {

@@ -5,7 +5,19 @@
         <div>
           <PanelHeading :title="t('personalCenter.apiPanel.title')" :description="t('personalCenter.apiPanel.subtitle')" :icon="Key">
             <template #actions>
-              <Badge variant="accent" size="sm">{{ t('personalCenter.tabs.api') }}</Badge>
+              <div class="flex flex-wrap items-center gap-2">
+                <a
+                  v-if="eligibilityState.apiDocUrl"
+                  :href="eligibilityState.apiDocUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/70 px-3 py-1 text-xs font-semibold text-foreground transition-colors hover:bg-secondary"
+                >
+                  <ExternalLink class="h-3.5 w-3.5" />
+                  <span>{{ t('personalCenter.apiPanel.viewApiDoc') }}</span>
+                </a>
+                <Badge variant="accent" size="sm">{{ t('personalCenter.tabs.api') }}</Badge>
+              </div>
             </template>
           </PanelHeading>
 
@@ -19,11 +31,73 @@
           </div>
 
           <!-- No credential / null -->
-          <div v-else-if="!credential" class="rounded-xl border border-dashed p-5">
+          <div v-else-if="!credential" class="rounded-xl border border-dashed p-5 space-y-4">
             <p class="text-sm text-muted-foreground">
               {{ t('personalCenter.apiPanel.noCredential') }}
             </p>
-            <Button type="button" :disabled="submitting" class="mt-4 font-bold" @click="handleApply">
+
+            <!-- Threshold Not Met Card -->
+            <div
+              v-if="eligibility && !eligibilityState.canApply"
+              class="rounded-2xl bg-secondary/60 p-4 space-y-3.5"
+            >
+              <div class="flex items-start gap-3">
+                <div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-warning/15 text-warning">
+                  <Lock class="h-4 w-4" />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <h3 class="text-sm font-semibold text-foreground">
+                    {{ t('personalCenter.apiPanel.thresholdTitle', { amount: eligibilityState.thresholdText }) }}
+                  </h3>
+                  <p class="mt-1 text-xs text-muted-foreground">
+                    {{ t('personalCenter.apiPanel.thresholdDesc', { remaining: eligibilityState.remainingText }) }}
+                  </p>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div class="rounded-xl bg-card p-3 space-y-1.5">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="text-muted-foreground">{{ t('personalCenter.apiPanel.spentProgress') }}</span>
+                    <span class="font-mono tabular-nums text-foreground">
+                      {{ eligibilityState.spentText }} / {{ eligibilityState.thresholdText }}
+                    </span>
+                  </div>
+                  <div class="h-1.5 w-full overflow-hidden rounded-full bg-foreground/10">
+                    <div
+                      class="h-full rounded-full bg-foreground transition-all duration-500"
+                      :style="{ width: `${eligibilityState.spentPercent}%` }"
+                    />
+                  </div>
+                </div>
+
+                <div class="rounded-xl bg-card p-3 space-y-1.5">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="text-muted-foreground">{{ t('personalCenter.apiPanel.rechargeProgress') }}</span>
+                    <span class="font-mono tabular-nums text-foreground">
+                      {{ eligibilityState.rechargedText }} / {{ eligibilityState.thresholdText }}
+                    </span>
+                  </div>
+                  <div class="h-1.5 w-full overflow-hidden rounded-full bg-foreground/10">
+                    <div
+                      class="h-full rounded-full bg-foreground transition-all duration-500"
+                      :style="{ width: `${eligibilityState.rechargedPercent}%` }"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-1">
+                <Button as-child size="sm" class="font-bold">
+                  <router-link to="/me/wallet">
+                    <Wallet class="h-4 w-4 mr-1.5" />
+                    {{ t('personalCenter.apiPanel.goRecharge') }}
+                  </router-link>
+                </Button>
+              </div>
+            </div>
+
+            <Button v-else type="button" :disabled="submitting" class="font-bold" @click="handleApply">
               {{ submitting ? t('personalCenter.apiPanel.applying') : t('personalCenter.apiPanel.apply') }}
             </Button>
           </div>
@@ -52,7 +126,19 @@
                 <p v-if="credential.reject_reason" class="mt-1 text-sm text-muted-foreground">
                   {{ t('personalCenter.apiPanel.rejectReason', { reason: credential.reject_reason }) }}
                 </p>
-                <Button type="button" :disabled="submitting" class="mt-4 font-bold" @click="handleApply">
+                <p
+                  v-if="eligibility && !eligibilityState.canApply"
+                  class="mt-2 text-xs text-muted-foreground"
+                >
+                  {{ t('personalCenter.apiPanel.thresholdTitle', { amount: eligibilityState.thresholdText }) }}
+                </p>
+                <Button
+                  v-else
+                  type="button"
+                  :disabled="submitting"
+                  class="mt-4 font-bold"
+                  @click="handleApply"
+                >
                   {{ submitting ? t('personalCenter.apiPanel.applying') : t('personalCenter.apiPanel.reapply') }}
                 </Button>
               </div>
@@ -189,7 +275,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { apiCredentialAPI } from '../../api'
 import { pageAlertVariant, pageAlertToneClass, type PageAlert } from '../../utils/alerts'
-import { AlertTriangle, XCircle, Info, Check, Key } from 'lucide-vue-next'
+import { resolveApiEligibilityState, type RawApplicantEligibility } from '../../utils/apiEligibility'
+import { AlertTriangle, XCircle, Info, Check, Key, Lock, Wallet, ExternalLink } from 'lucide-vue-next'
 import PanelHeading from '../../components/shared/PanelHeading.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -212,10 +299,15 @@ interface CredentialData {
 const loading = ref(true)
 const submitting = ref(false)
 const credential = ref<CredentialData | null>(null)
+const eligibility = ref<RawApplicantEligibility | null>(null)
 const panelAlert = ref<PageAlert | null>(null)
 const newSecret = ref('')
 const showConfirm = ref(false)
 const hasViewedSecret = ref(false)
+
+const eligibilityState = computed(() =>
+  resolveApiEligibilityState(eligibility.value, credential.value?.status ?? null),
+)
 
 const maskedSecret = computed(() => {
   if (credential.value?.api_secret_masked) {
@@ -232,6 +324,7 @@ const loadCredential = async () => {
   try {
     const response = await apiCredentialAPI.getMy()
     const data = response.data.data
+    eligibility.value = data?.eligibility || null
     // 后端返回 {status: "none"} 表示无凭证
     if (!data || data.status === 'none') {
       credential.value = null

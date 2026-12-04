@@ -149,6 +149,7 @@ type normalizedProductSKU struct {
 	// AffiliateRatePercent 为 SKU 级返利比例；nil 表示继承商品/全站比例。
 	AffiliateRatePercent    *money.Amount
 	AffiliateRatePercentSet bool // 请求是否携带该字段：未携带时保留 SKU 现有比例
+	UpstreamEnabled         *bool
 	IsActive                bool
 	SortOrder               int
 }
@@ -239,6 +240,7 @@ func (s *WriteService) normalizeProductSKUInputs(inputs []ProductSKUInput, fulfi
 			KeepManualStock:         keepManualStock,
 			AffiliateRatePercent:    input.AffiliateRatePercent,
 			AffiliateRatePercentSet: input.AffiliateRatePercentSet,
+			UpstreamEnabled:         input.UpstreamEnabled,
 			IsActive:                isActive,
 			SortOrder:               input.SortOrder,
 		})
@@ -325,6 +327,9 @@ func (s *WriteService) applyProductSKUsWithStockGuard(
 			if row.AffiliateRatePercentSet {
 				existing.AffiliateRatePercent = row.AffiliateRatePercent
 			}
+			if row.UpstreamEnabled != nil {
+				existing.UpstreamEnabled = *row.UpstreamEnabled
+			}
 			if !row.KeepManualStock {
 				existing.ManualStockTotal = row.ManualStockTotal
 			}
@@ -346,6 +351,9 @@ func (s *WriteService) applyProductSKUsWithStockGuard(
 			if row.AffiliateRatePercentSet {
 				existing.AffiliateRatePercent = row.AffiliateRatePercent
 			}
+			if row.UpstreamEnabled != nil {
+				existing.UpstreamEnabled = *row.UpstreamEnabled
+			}
 			if !row.KeepManualStock {
 				existing.ManualStockTotal = row.ManualStockTotal
 			}
@@ -362,6 +370,10 @@ func (s *WriteService) applyProductSKUsWithStockGuard(
 		if err := skuRepo.PurgeSoftDeletedByProductAndCode(productID, row.SKUCode); err != nil {
 			return err
 		}
+		skuUpstreamEnabled := true
+		if row.UpstreamEnabled != nil {
+			skuUpstreamEnabled = *row.UpstreamEnabled
+		}
 		item := productdomain.ProductSKU{
 			ProductID:            productID,
 			SKUCode:              row.SKUCode,
@@ -372,6 +384,7 @@ func (s *WriteService) applyProductSKUsWithStockGuard(
 			ManualStockLocked:    0,
 			ManualStockSold:      0,
 			AffiliateRatePercent: row.AffiliateRatePercent,
+			UpstreamEnabled:      skuUpstreamEnabled,
 			IsActive:             row.IsActive,
 			SortOrder:            row.SortOrder,
 		}

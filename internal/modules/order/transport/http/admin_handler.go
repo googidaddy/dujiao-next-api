@@ -16,6 +16,8 @@ import (
 
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
 
+	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
+
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
 
@@ -39,6 +41,8 @@ type OrderListFilter struct {
 	OrderNo        string
 	GuestEmail     string
 	ProductKeyword string
+	SourceType     string
+	SupplyMode     string
 	CreatedFrom    *time.Time
 	CreatedTo      *time.Time
 	SortBy         string
@@ -84,6 +88,12 @@ type AccountingPolicy interface {
 	RefundReversesCost() bool
 }
 
+// OrderTraceEnricher 为后台订单列表与详情附加三方穿透拓扑摘要与竞标快照。
+type OrderTraceEnricher interface {
+	ListOrderTraceSummaries(orderIDs []uint) (map[uint]supplypoolcontract.OrderTraceSummary, error)
+	GetOrderTrace(orderID uint) (*supplypoolcontract.OrderTraceView, error)
+}
+
 // AdminHandler 处理后台订单 HTTP。
 type AdminHandler struct {
 	orders     OrderQuery
@@ -93,6 +103,7 @@ type AdminHandler struct {
 	payments   PaymentDirectory
 	channels   PaymentChannelDirectory
 	accounting AccountingPolicy
+	traces     OrderTraceEnricher
 }
 
 func NewAdminHandler(
@@ -118,11 +129,20 @@ func NewAdminHandler(
 	}
 }
 
+// SetTraceEnricher 注入上下游代理与智能供货池穿透查询能力。
+func (h *AdminHandler) SetTraceEnricher(traces OrderTraceEnricher) {
+	if h == nil {
+		return
+	}
+	h.traces = traces
+}
+
 // AdminOrderListItem 管理端订单列表返回
 type AdminOrderListItem struct {
 	orderdomain.Order
-	UserEmail       string `json:"user_email,omitempty"`
-	UserDisplayName string `json:"user_display_name,omitempty"`
+	UserEmail       string                                `json:"user_email,omitempty"`
+	UserDisplayName string                                `json:"user_display_name,omitempty"`
+	TraceSummary    *supplypoolcontract.OrderTraceSummary `json:"trace_summary,omitempty"`
 }
 
 // AdminOrderPaymentItem 管理端订单详情中的支付项
@@ -135,11 +155,12 @@ type AdminOrderPaymentItem struct {
 // AdminOrderDetail 管理端订单详情返回
 type AdminOrderDetail struct {
 	orderdomain.Order
-	UserEmail       string                  `json:"user_email,omitempty"`
-	UserDisplayName string                  `json:"user_display_name,omitempty"`
-	CouponCode      string                  `json:"coupon_code,omitempty"`
-	PromotionName   string                  `json:"promotion_name,omitempty"`
-	Payments        []AdminOrderPaymentItem `json:"payments,omitempty"`
+	UserEmail       string                             `json:"user_email,omitempty"`
+	UserDisplayName string                             `json:"user_display_name,omitempty"`
+	CouponCode      string                             `json:"coupon_code,omitempty"`
+	PromotionName   string                             `json:"promotion_name,omitempty"`
+	Payments        []AdminOrderPaymentItem            `json:"payments,omitempty"`
+	Trace           *supplypoolcontract.OrderTraceView `json:"trace,omitempty"`
 	// RefundReversesCost 为 true 时，订单详情利润在退款时按比例冲回成本。
 	RefundReversesCost bool `json:"refund_reverses_cost"`
 }
@@ -163,6 +184,8 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 	userID, _ = ginutil.ParseQueryUint(userIDRaw, false)
 
 	productKeyword := strings.TrimSpace(c.Query("product_keyword"))
+	sourceType := strings.TrimSpace(c.Query("source_type"))
+	supplyMode := strings.TrimSpace(c.Query("supply_mode"))
 	sortBy := strings.TrimSpace(c.Query("sort_by"))
 	sortOrder := strings.TrimSpace(c.Query("sort_order"))
 
@@ -175,6 +198,8 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 		OrderNo:        orderNo,
 		GuestEmail:     guestEmail,
 		ProductKeyword: productKeyword,
+		SourceType:     sourceType,
+		SupplyMode:     supplyMode,
 		CreatedFrom:    createdFrom,
 		CreatedTo:      createdTo,
 		SortBy:         sortBy,
@@ -210,6 +235,15 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 		}
 	}
 
+	var traceSummaries map[uint]supplypoolcontract.OrderTraceSummary
+	if h.traces != nil && len(orders) > 0 {
+		orderIDs := make([]uint, 0, len(orders))
+		for _, ord := range orders {
+			orderIDs = append(orderIDs, ord.ID)
+		}
+		traceSummaries, _ = h.traces.ListOrderTraceSummaries(orderIDs)
+	}
+
 	items := make([]AdminOrderListItem, 0, len(orders))
 	for _, order := range orders {
 		var email, displayName string
@@ -217,10 +251,18 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 			email = user.Email
 			displayName = user.DisplayName
 		}
+		var tracePtr *supplypoolcontract.OrderTraceSummary
+		if traceSummaries != nil {
+			if ts, ok := traceSummaries[order.ID]; ok {
+				cp := ts
+				tracePtr = &cp
+			}
+		}
 		items = append(items, AdminOrderListItem{
 			Order:           order,
 			UserEmail:       email,
 			UserDisplayName: displayName,
+			TraceSummary:    tracePtr,
 		})
 	}
 
@@ -360,6 +402,11 @@ func (h *AdminHandler) AdminGetOrder(c *gin.Context) {
 		})
 	}
 
+	var traceView *supplypoolcontract.OrderTraceView
+	if h.traces != nil {
+		traceView, _ = h.traces.GetOrderTrace(order.ID)
+	}
+
 	order.TruncateFulfillmentPayload()
 	response.Success(c, AdminOrderDetail{
 		Order:           *order,
@@ -368,6 +415,7 @@ func (h *AdminHandler) AdminGetOrder(c *gin.Context) {
 		CouponCode:      couponCode,
 		PromotionName:   promotionName,
 		Payments:        paymentItems,
+		Trace:           traceView,
 
 		RefundReversesCost: h.accounting.RefundReversesCost(),
 	})

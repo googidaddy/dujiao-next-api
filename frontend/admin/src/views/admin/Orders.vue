@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { AdminOrder, AdminOrderItem } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
-import { Copy } from 'lucide-vue-next'
+import { Copy, Globe, Layers, Network, Store } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -43,9 +43,35 @@ const filters = reactive({
   userId: '',
   userKeyword: '',
   productKeyword: '',
+  sourceType: '',
+  supplyMode: '',
   sortBy: '',
   sortOrder: '',
 })
+
+const isChainOrder = (order: AdminOrder) => {
+  const ts = order.trace_summary
+  if (!ts) return false
+  return ts.source_type !== 'retail' || ts.supply_mode !== 'local'
+}
+
+const chainRowClass = (order: AdminOrder) => {
+  const ts = order.trace_summary
+  if (!ts || !isChainOrder(order)) return 'hover:bg-muted/30'
+  if (ts.source_type === 'agent_api') {
+    return 'border-l-2 border-l-sky-500 bg-sky-500/[0.025] hover:bg-sky-500/[0.06]'
+  }
+  if (ts.source_type === 'reseller') {
+    return 'border-l-2 border-l-violet-500 bg-violet-500/[0.025] hover:bg-violet-500/[0.06]'
+  }
+  return 'border-l-2 border-l-indigo-500 bg-indigo-500/[0.02] hover:bg-indigo-500/[0.05]'
+}
+
+const callbackDotClass = (status?: string) => {
+  if (status === 'sent' || status === 'success') return 'bg-emerald-500'
+  if (status === 'failed') return 'bg-red-500'
+  return 'bg-amber-500'
+}
 
 const handleCopyOrderNo = async (orderNo: string) => {
   try { await copyText(orderNo) } catch {}
@@ -102,6 +128,8 @@ const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
       order_no: filters.orderNo || undefined,
       guest_email: filters.guestEmail || undefined,
       product_keyword: filters.productKeyword || undefined,
+      source_type: normalizeFilterValue(filters.sourceType) || undefined,
+      supply_mode: normalizeFilterValue(filters.supplyMode) || undefined,
       created_from: toRFC3339(filters.createdFrom),
       created_to: toRFC3339(filters.createdTo),
       ...parseSortValue(normalizeFilterValue(filters.sortBy)),
@@ -311,6 +339,32 @@ watch(
           />
         </div>
         <div class="w-full md:w-40">
+          <Select v-model="filters.sourceType" @update:modelValue="handleSearch">
+            <SelectTrigger class="h-9 w-full">
+              <SelectValue :placeholder="t('admin.orders.trace.filterSourceAll')" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">{{ t('admin.orders.trace.filterSourceAll') }}</SelectItem>
+              <SelectItem value="retail">{{ t('admin.orders.trace.sourceRetail') }}</SelectItem>
+              <SelectItem value="agent_api">{{ t('admin.orders.trace.sourceAgentApi') }}</SelectItem>
+              <SelectItem value="reseller">{{ t('admin.orders.trace.sourceReseller') }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div class="w-full md:w-40">
+          <Select v-model="filters.supplyMode" @update:modelValue="handleSearch">
+            <SelectTrigger class="h-9 w-full">
+              <SelectValue :placeholder="t('admin.orders.trace.filterSupplyAll')" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">{{ t('admin.orders.trace.filterSupplyAll') }}</SelectItem>
+              <SelectItem value="local">{{ t('admin.orders.trace.supplyLocal') }}</SelectItem>
+              <SelectItem value="supply_pool">{{ t('admin.orders.trace.supplyPool') }}</SelectItem>
+              <SelectItem value="mapping">{{ t('admin.orders.trace.supplyMapping') }}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div class="w-full md:w-40">
           <Select v-model="filters.status" @update:modelValue="handleSearch">
             <SelectTrigger class="h-9 w-full">
               <SelectValue :placeholder="t('admin.orders.filterStatusAll')" />
@@ -375,15 +429,75 @@ watch(
           <TableRow v-else-if="orders.length === 0">
             <TableCell colspan="10" class="px-4 py-8 text-center text-muted-foreground">{{ t('admin.orders.empty') }}</TableCell>
           </TableRow>
-          <TableRow v-for="order in orders" :key="order.id" class="hover:bg-muted/30">
+          <TableRow v-for="order in orders" :key="order.id" :class="chainRowClass(order)">
             <TableCell class="px-4 py-3">
               <IdCell :value="order.id" />
             </TableCell>
-            <TableCell class="min-w-[140px] px-4 py-3">
+            <TableCell class="min-w-[170px] px-4 py-3">
               <div class="flex items-center gap-1.5">
                 <span class="break-all font-medium text-foreground text-xs">{{ order.order_no }}</span>
                 <button type="button" class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border/60 text-muted-foreground hover:text-foreground hover:border-border" :title="t('admin.common.copy')" @click="handleCopyOrderNo(order.order_no)">
                   <Copy class="h-3 w-3" />
+                </button>
+              </div>
+              <div v-if="isChainOrder(order) && order.trace_summary" class="mt-1.5 flex flex-wrap items-center gap-1">
+                <span
+                  v-if="order.trace_summary.source_type === 'agent_api'"
+                  class="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300"
+                >
+                  <Network class="h-2.5 w-2.5" />
+                  <span>{{ t('admin.orders.trace.badgeAgent') }} #{{ order.trace_summary.api_credential_id }}</span>
+                  <span v-if="order.trace_summary.agent_tier_name" class="opacity-80">· {{ order.trace_summary.agent_tier_name }}</span>
+                  <span
+                    v-if="order.trace_summary.callback_status"
+                    class="ml-0.5 h-1.5 w-1.5 rounded-full"
+                    :class="callbackDotClass(order.trace_summary.callback_status)"
+                    :title="`${t('admin.orders.trace.callbackLabel')}: ${order.trace_summary.callback_status}`"
+                  />
+                </span>
+                <span
+                  v-else-if="order.trace_summary.source_type === 'reseller'"
+                  class="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300"
+                >
+                  <Store class="h-2.5 w-2.5" />
+                  <span>{{ order.trace_summary.reseller_domain || t('admin.orders.trace.sourceReseller') }}</span>
+                </span>
+
+                <span
+                  v-if="order.trace_summary.supply_mode === 'supply_pool'"
+                  class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                  :class="
+                    order.trace_summary.supply_plan_status === 'shortage'
+                      ? 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300'
+                      : 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                  "
+                >
+                  <Layers class="h-2.5 w-2.5" />
+                  <span v-if="(order.trace_summary.supply_leg_count || 0) > 1">
+                    {{ t('admin.orders.trace.poolSplitLegs', { count: order.trace_summary.supply_leg_count }) }}
+                  </span>
+                  <span v-else-if="order.trace_summary.supply_connections?.length">
+                    {{ t('admin.orders.trace.poolPrefix') }} · {{ order.trace_summary.supply_connections[0] }}
+                  </span>
+                  <span v-else>{{ t('admin.orders.trace.supplyPool') }}</span>
+                </span>
+                <span
+                  v-else-if="order.trace_summary.supply_mode === 'mapping'"
+                  class="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300"
+                >
+                  <Globe class="h-2.5 w-2.5" />
+                  <span>{{ order.trace_summary.supply_connections?.[0] || t('admin.orders.trace.supplyMapping') }}</span>
+                </span>
+
+                <button
+                  v-if="order.trace_summary.downstream_order_no"
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded border border-border/70 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+                  :title="t('admin.common.copy')"
+                  @click="handleCopyOrderNo(order.trace_summary.downstream_order_no)"
+                >
+                  <span>{{ t('admin.orders.trace.downstreamNoShort') }}: {{ order.trace_summary.downstream_order_no }}</span>
+                  <Copy class="h-2.5 w-2.5" />
                 </button>
               </div>
             </TableCell>
@@ -412,7 +526,21 @@ watch(
               <div v-else class="break-all">{{ t('admin.orders.guestLabel') }}: {{ order.guest_email || '-' }}</div>
             </TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground hidden xl:table-cell">{{ order.client_ip || '-' }}</TableCell>
-            <TableCell class="px-4 py-3 font-mono text-xs text-foreground">{{ formatMoney(order.total_amount, order.currency) }}</TableCell>
+            <TableCell class="px-4 py-3 font-mono text-xs text-foreground">
+              <div>{{ formatMoney(order.total_amount, order.currency) }}</div>
+              <div
+                v-if="isChainOrder(order) && order.trace_summary?.estimated_net_profit !== undefined && order.paid_at"
+                class="mt-1 text-[10px]"
+                :class="
+                  Number(order.trace_summary.estimated_net_profit) >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                "
+              >
+                {{ t('admin.orders.trace.netProfitShort') }}:
+                {{ Number(order.trace_summary.estimated_net_profit) >= 0 ? '+' : '' }}{{ formatMoney(order.trace_summary.estimated_net_profit, order.currency) }}
+              </div>
+            </TableCell>
             <TableCell class="px-4 py-3">
               <span class="inline-flex rounded-full border px-2 py-0.5 text-xs" :class="statusClass(order.status)">
                 {{ statusLabel(order.status) }}

@@ -50,6 +50,10 @@ var defaultSettingRegistry = MustNewRegistry(
 		Normalize: settingsintegration.NormalizeAffiliateSettingJSON,
 	},
 	Definition{
+		Key:       constants.SettingKeyApiCredentialConfig,
+		Normalize: settingsintegration.NormalizeApiCredentialConfigJSON,
+	},
+	Definition{
 		Key:       constants.SettingKeyTelegramBotConfig,
 		Normalize: settingsmessaging.NormalizeTelegramBotConfigJSON,
 	},

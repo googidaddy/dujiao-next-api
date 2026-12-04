@@ -10,6 +10,7 @@ import (
 	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/platform/http/response"
+	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 )
@@ -29,6 +30,17 @@ type SupplyPoolUseCase interface {
 	RetryShortage(ctx context.Context, planID uint) (*supplypooldomain.PoolPlan, error)
 	ManualFillShortage(planID uint, rawPayload string) (*supplypooldomain.PoolPlan, error)
 	DeliverPartialAndRefund(planID uint, remark string) (*supplypooldomain.PoolPlan, error)
+	ListPooledProductBadges() ([]supplypoolapp.PooledProductBadge, error)
+	ListAgentTiers(onlyActive bool) ([]supplypooldomain.AgentTier, error)
+	SaveAgentTier(input supplypoolapp.SaveAgentTierInput) (*supplypooldomain.AgentTier, error)
+	DeleteAgentTier(id uint) error
+	GetProductAgentMatrix(productID uint) (*supplypoolapp.ProductAgentMatrixView, error)
+	BatchSaveAgentTierPrices(productID uint, items []supplypoolapp.SaveAgentTierPriceItem, clears []supplypoolapp.ClearAgentTierPriceItem) (int, error)
+	SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool) error
+	BatchSetProductsUpstreamEnabled(productIDs []uint, enabled bool) (int64, error)
+	GetOrderTrace(orderID uint) (*supplypoolcontract.OrderTraceView, error)
+	GetApiCredentialPolicy() (settingsintegration.ApiCredentialConfig, error)
+	SaveApiCredentialPolicy(minSpendOrRecharge decimal.Decimal, apiDocURL string) (settingsintegration.ApiCredentialConfig, error)
 }
 
 type AdminHandler struct {
@@ -364,4 +376,296 @@ func (h *AdminHandler) DeliverPartialAndRefund(c *gin.Context) {
 		return
 	}
 	response.Success(c, plan)
+}
+
+func (h *AdminHandler) ListPooledProductBadges(c *gin.Context) {
+	badges, err := h.service.ListPooledProductBadges()
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, gin.H{"items": badges})
+}
+
+func (h *AdminHandler) ListAgentTiers(c *gin.Context) {
+	onlyActive := c.Query("only_active") == "true"
+	tiers, err := h.service.ListAgentTiers(onlyActive)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, gin.H{"items": tiers})
+}
+
+type saveAgentTierRequest struct {
+	Name                map[string]interface{} `json:"name" binding:"required"`
+	Slug                string                 `json:"slug" binding:"required"`
+	SortOrder           int                    `json:"sort_order"`
+	SpendThreshold      float64                `json:"spend_threshold"`
+	RechargeThreshold   float64                `json:"recharge_threshold"`
+	DefaultDiscountRate float64                `json:"default_discount_rate"`
+	IsActive            *bool                  `json:"is_active"`
+}
+
+func (h *AdminHandler) CreateAgentTier(c *gin.Context) {
+	var req saveAgentTierRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	isActive := true
+	if req.IsActive != nil {
+		isActive = *req.IsActive
+	}
+	rate := req.DefaultDiscountRate
+	if rate <= 0 {
+		rate = 100
+	}
+	saved, err := h.service.SaveAgentTier(supplypoolapp.SaveAgentTierInput{
+		NameJSON:            jsonmap.JSON(req.Name),
+		Slug:                req.Slug,
+		SortOrder:           req.SortOrder,
+		SpendThreshold:      decimal.NewFromFloat(req.SpendThreshold),
+		RechargeThreshold:   decimal.NewFromFloat(req.RechargeThreshold),
+		DefaultDiscountRate: decimal.NewFromFloat(rate),
+		IsActive:            isActive,
+	})
+	if err != nil {
+		if errors.Is(err, supplypoolcontract.ErrAgentTierSlugExists) {
+			ginutil.RespondError(c, response.CodeBadRequest, "error.slug_exists", nil)
+			return
+		}
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, saved)
+}
+
+func (h *AdminHandler) UpdateAgentTier(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil || id == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req saveAgentTierRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	isActive := true
+	if req.IsActive != nil {
+		isActive = *req.IsActive
+	}
+	rate := req.DefaultDiscountRate
+	if rate <= 0 {
+		rate = 100
+	}
+	saved, err := h.service.SaveAgentTier(supplypoolapp.SaveAgentTierInput{
+		ID:                  id,
+		NameJSON:            jsonmap.JSON(req.Name),
+		Slug:                req.Slug,
+		SortOrder:           req.SortOrder,
+		SpendThreshold:      decimal.NewFromFloat(req.SpendThreshold),
+		RechargeThreshold:   decimal.NewFromFloat(req.RechargeThreshold),
+		DefaultDiscountRate: decimal.NewFromFloat(rate),
+		IsActive:            isActive,
+	})
+	if err != nil {
+		if errors.Is(err, supplypoolcontract.ErrAgentTierSlugExists) {
+			ginutil.RespondError(c, response.CodeBadRequest, "error.slug_exists", nil)
+			return
+		}
+		if errors.Is(err, supplypoolcontract.ErrAgentTierNotFound) {
+			ginutil.RespondError(c, response.CodeNotFound, "error.not_found", nil)
+			return
+		}
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, saved)
+}
+
+func (h *AdminHandler) DeleteAgentTier(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil || id == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	if err := h.service.DeleteAgentTier(id); err != nil {
+		if errors.Is(err, supplypoolcontract.ErrAgentTierNotFound) {
+			ginutil.RespondError(c, response.CodeNotFound, "error.not_found", nil)
+			return
+		}
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, gin.H{"deleted": true})
+}
+
+func (h *AdminHandler) GetProductAgentMatrix(c *gin.Context) {
+	productID, err := ginutil.ParseParamUint(c, "product_id")
+	if err != nil || productID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	view, err := h.service.GetProductAgentMatrix(productID)
+	if err != nil {
+		if errors.Is(err, supplypoolcontract.ErrPoolSKUNotFound) {
+			ginutil.RespondError(c, response.CodeNotFound, "error.product_not_found", nil)
+			return
+		}
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, view)
+}
+
+type batchSaveAgentPricesRequest struct {
+	Items []struct {
+		AgentTierID   uint    `json:"agent_tier_id" binding:"required"`
+		SKUID         uint    `json:"sku_id" binding:"required"`
+		PricingMode   string  `json:"pricing_mode"`
+		FixedPrice    float64 `json:"fixed_price"`
+		MarkupPercent float64 `json:"markup_percent"`
+		MarkupFixed   float64 `json:"markup_fixed"`
+		RoundingMode  string  `json:"rounding_mode"`
+		MinPrice      float64 `json:"min_price"`
+	} `json:"items"`
+	Clears []struct {
+		AgentTierID uint `json:"agent_tier_id" binding:"required"`
+		SKUID       uint `json:"sku_id" binding:"required"`
+	} `json:"clears"`
+}
+
+func (h *AdminHandler) BatchSaveAgentTierPrices(c *gin.Context) {
+	productID, err := ginutil.ParseParamUint(c, "product_id")
+	if err != nil || productID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req batchSaveAgentPricesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	items := make([]supplypoolapp.SaveAgentTierPriceItem, 0, len(req.Items))
+	for _, it := range req.Items {
+		items = append(items, supplypoolapp.SaveAgentTierPriceItem{
+			AgentTierID:   it.AgentTierID,
+			SKUID:         it.SKUID,
+			PricingMode:   it.PricingMode,
+			FixedPrice:    decimal.NewFromFloat(it.FixedPrice),
+			MarkupPercent: decimal.NewFromFloat(it.MarkupPercent),
+			MarkupFixed:   decimal.NewFromFloat(it.MarkupFixed),
+			RoundingMode:  it.RoundingMode,
+			MinPrice:      decimal.NewFromFloat(it.MinPrice),
+		})
+	}
+	clears := make([]supplypoolapp.ClearAgentTierPriceItem, 0, len(req.Clears))
+	for _, cl := range req.Clears {
+		clears = append(clears, supplypoolapp.ClearAgentTierPriceItem{
+			AgentTierID: cl.AgentTierID,
+			SKUID:       cl.SKUID,
+		})
+	}
+	savedCount, err := h.service.BatchSaveAgentTierPrices(productID, items, clears)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, gin.H{"saved": savedCount, "cleared": len(clears)})
+}
+
+type setProductExposureRequest struct {
+	UpstreamEnabled *bool         `json:"upstream_enabled"`
+	SKUEnabled      map[uint]bool `json:"sku_enabled"`
+}
+
+func (h *AdminHandler) SetProductExposure(c *gin.Context) {
+	productID, err := ginutil.ParseParamUint(c, "product_id")
+	if err != nil || productID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req setProductExposureRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	if err := h.service.SetProductUpstreamExposure(productID, req.UpstreamEnabled, req.SKUEnabled); err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, gin.H{"updated": true})
+}
+
+type batchSetProductsExposureRequest struct {
+	ProductIDs      []uint `json:"product_ids" binding:"required"`
+	UpstreamEnabled bool   `json:"upstream_enabled"`
+}
+
+func (h *AdminHandler) BatchSetProductsExposure(c *gin.Context) {
+	var req batchSetProductsExposureRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	affected, err := h.service.BatchSetProductsUpstreamEnabled(req.ProductIDs, req.UpstreamEnabled)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, gin.H{"updated": affected})
+}
+
+func (h *AdminHandler) GetOrderTrace(c *gin.Context) {
+	orderID, err := ginutil.ParseParamUint(c, "order_id")
+	if err != nil || orderID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	trace, err := h.service.GetOrderTrace(orderID)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	if trace == nil {
+		ginutil.RespondError(c, response.CodeNotFound, "error.order_not_found", nil)
+		return
+	}
+	response.Success(c, trace)
+}
+
+func (h *AdminHandler) GetCredentialPolicy(c *gin.Context) {
+	cfg, err := h.service.GetApiCredentialPolicy()
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, gin.H{
+		"min_spend_or_recharge_amount": cfg.MinSpendOrRecharge.StringFixed(2),
+		"api_doc_url":                  cfg.ApiDocURL,
+	})
+}
+
+type saveCredentialPolicyRequest struct {
+	MinSpendOrRecharge float64 `json:"min_spend_or_recharge_amount"`
+	ApiDocURL          string  `json:"api_doc_url"`
+}
+
+func (h *AdminHandler) SaveCredentialPolicy(c *gin.Context) {
+	var req saveCredentialPolicyRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	cfg, err := h.service.SaveApiCredentialPolicy(decimal.NewFromFloat(req.MinSpendOrRecharge), req.ApiDocURL)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, gin.H{
+		"min_spend_or_recharge_amount": cfg.MinSpendOrRecharge.StringFixed(2),
+		"api_doc_url":                  cfg.ApiDocURL,
+	})
 }

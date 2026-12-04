@@ -124,15 +124,9 @@ func (h *Handler) ListProducts(c *gin.Context) {
 	// 补充上游对接商品的 SKU 库存
 	h.applyUpstreamStockToProducts(products)
 
-	// 获取下游用户的会员等级
+	// 获取下游代理用户与凭证上下文（严格走独立代理阶梯定价，不混入站内零售会员等级）
 	userID := getUpstreamUserID(c)
-	var memberLevelID uint
-	if userID > 0 {
-		user, err := h.Users.GetByID(userID)
-		if err == nil && user != nil {
-			memberLevelID = user.MemberLevelID
-		}
-	}
+	credentialID := getUpstreamCredentialID(c)
 
 	// 批量解析映射商品的真实交付类型
 	fulfillmentTypeMap := h.resolveEffectiveFulfillmentTypes(products)
@@ -142,7 +136,7 @@ func (h *Handler) ListProducts(c *gin.Context) {
 
 	items := make([]upstreamProduct, 0, len(products))
 	for _, p := range products {
-		items = append(items, h.toUpstreamProductWithMemberPrice(p, priceBook, memberLevelID, fulfillmentTypeMap))
+		items = append(items, h.toUpstreamProductWithMemberPrice(p, priceBook, userID, credentialID, fulfillmentTypeMap))
 	}
 
 	successResponse(c, gin.H{
@@ -175,6 +169,12 @@ func (h *Handler) GetProduct(c *gin.Context) {
 		return
 	}
 
+	// 未开启 API 代理暴露白名单的商品对下游完全隐身（同时触发已同步过的下游自动下架）
+	if !product.UpstreamEnabled {
+		errorResponse(c, http.StatusNotFound, "product_not_found", "product not found")
+		return
+	}
+
 	// 商品下架（IsActive=false）：仍返回 200，由下游根据 is_active 字段判断
 	// 这样下游可在不下单的前提下感知下架状态、自动同步本地下架
 
@@ -187,22 +187,15 @@ func (h *Handler) GetProduct(c *gin.Context) {
 	// 补充上游对接商品的 SKU 库存
 	h.applyUpstreamStockToProducts(products)
 
-	// 获取下游用户的会员等级
 	userID := getUpstreamUserID(c)
-	var memberLevelID uint
-	if userID > 0 {
-		user, err := h.Users.GetByID(userID)
-		if err == nil && user != nil {
-			memberLevelID = user.MemberLevelID
-		}
-	}
+	credentialID := getUpstreamCredentialID(c)
 
 	// 解析映射商品的真实交付类型
 	fulfillmentTypeMap := h.resolveEffectiveFulfillmentTypes(products)
 
 	successResponse(c, gin.H{
 		"ok":      true,
-		"product": h.toUpstreamProductWithMemberPrice(products[0], h.loadUserPriceBook(userID), memberLevelID, fulfillmentTypeMap),
+		"product": h.toUpstreamProductWithMemberPrice(products[0], h.loadUserPriceBook(userID), userID, credentialID, fulfillmentTypeMap),
 	})
 }
 
@@ -254,12 +247,15 @@ func (h *Handler) resolveEffectiveFulfillmentTypes(products []productdomain.Prod
 	return result
 }
 
-func (h *Handler) resolveCatalogPrice(book memberlevelapp.UserPriceBook, memberLevelID, productID, skuID uint, base decimal.Decimal) (decimal.Decimal, bool) {
-	if h.MemberLevels == nil {
-		return base, false
+func (h *Handler) resolveCatalogPrice(book memberlevelapp.UserPriceBook, userID, credentialID, productID, skuID uint, base decimal.Decimal) (decimal.Decimal, bool) {
+	userPrice, hasUserPrice := book.Resolve(productID, skuID, base)
+	if h.SupplyPool != nil {
+		return h.SupplyPool.ResolveAgentCatalogPrice(userID, credentialID, productID, skuID, base, userPrice, hasUserPrice)
 	}
-	price, hit, _ := h.MemberLevels.ResolveCatalogPrice(book, memberLevelID, productID, skuID, base)
-	return price, hit
+	if hasUserPrice && userPrice.LessThan(base) {
+		return userPrice, true
+	}
+	return base, false
 }
 
 // loadUserPriceBook 读一次该下游用户的专属价快照；失败按"没有专属价"处理，
@@ -276,12 +272,13 @@ func (h *Handler) loadUserPriceBook(userID uint) memberlevelapp.UserPriceBook {
 	return book
 }
 
-func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, priceBook memberlevelapp.UserPriceBook, memberLevelID uint, fulfillmentTypeMap map[uint]string) upstreamProduct {
+func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, priceBook memberlevelapp.UserPriceBook, userID, credentialID uint, fulfillmentTypeMap map[uint]string) upstreamProduct {
 	skus := make([]upstreamSKU, 0, len(p.SKUs))
 	activeSKUIDs := make([]uint, 0, len(p.SKUs))
 	agentUnitPrices := make(map[uint]decimal.Decimal, len(p.SKUs))
+	var minExposedPrice *decimal.Decimal
 	for _, s := range p.SKUs {
-		if !s.IsActive {
+		if !s.IsActive || !s.UpstreamEnabled {
 			continue
 		}
 		stockStatus, stockQuantity := computeSKUStock(p, s)
@@ -295,11 +292,15 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 			IsActive:      s.IsActive,
 		}
 		effectivePrice := s.PriceAmount.Decimal
-		if mp, ok := h.resolveCatalogPrice(priceBook, memberLevelID, p.ID, s.ID, s.PriceAmount.Decimal); ok {
+		if mp, ok := h.resolveCatalogPrice(priceBook, userID, credentialID, p.ID, s.ID, s.PriceAmount.Decimal); ok {
 			si.OriginalPrice = si.PriceAmount
 			si.MemberPrice = money.FromDecimal(mp).StringFixed(2)
-			si.PriceAmount = si.MemberPrice // price_amount 是实际售价（专属价或会员价）
+			si.PriceAmount = si.MemberPrice // price_amount 是实际代理结算价（专属价或独立代理阶梯价）
 			effectivePrice = mp
+		}
+		if minExposedPrice == nil || effectivePrice.LessThan(*minExposedPrice) {
+			cp := effectivePrice
+			minExposedPrice = &cp
 		}
 		activeSKUIDs = append(activeSKUIDs, s.ID)
 		agentUnitPrices[s.ID] = effectivePrice
@@ -333,6 +334,7 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 		effectiveFulfillmentType = constants.FulfillmentTypeAuto
 	}
 
+	isActive := p.IsActive && p.UpstreamEnabled && len(skus) > 0
 	result := upstreamProduct{
 		ID:               p.ID,
 		Slug:             p.Slug,
@@ -343,17 +345,20 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 		Images:           p.Images,
 		Tags:             p.Tags,
 		PriceAmount:      p.PriceAmount.StringFixed(2),
-		WholesalePrices:  p.WholesalePrices,
 		FulfillmentType:  effectiveFulfillmentType,
 		ManualFormSchema: p.ManualFormSchemaJSON,
-		IsActive:         p.IsActive,
+		IsActive:         isActive,
 		CategoryID:       p.CategoryID,
 		SKUs:             skus,
 		CreatedAt:        p.CreatedAt,
 		UpdatedAt:        p.UpdatedAt,
 	}
 
-	if mp, ok := h.resolveCatalogPrice(priceBook, memberLevelID, p.ID, 0, p.PriceAmount.Decimal); ok {
+	if minExposedPrice != nil && minExposedPrice.LessThan(p.PriceAmount.Decimal) {
+		result.OriginalPrice = result.PriceAmount
+		result.MemberPrice = money.FromDecimal(*minExposedPrice).StringFixed(2)
+		result.PriceAmount = result.MemberPrice
+	} else if mp, ok := h.resolveCatalogPrice(priceBook, userID, credentialID, p.ID, 0, p.PriceAmount.Decimal); ok {
 		result.OriginalPrice = result.PriceAmount
 		result.MemberPrice = money.FromDecimal(mp).StringFixed(2)
 		result.PriceAmount = result.MemberPrice

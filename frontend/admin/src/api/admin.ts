@@ -20,6 +20,8 @@ import type {
   AdminResellerReasonPayload,
   AdminResellerSiteConfigPayload,
   AdminResellerSystemDomainPayload,
+  AgentTier,
+  AgentTierPrice,
 } from './types'
 
 export interface CaptchaPayload {
@@ -345,18 +347,23 @@ export interface SupplyPoolLocalSKUView {
   id: number
   product_id: number
   sku_code: string
-  spec_values_json: Record<string, string>
+  spec_values?: Record<string, string>
+  spec_values_json?: Record<string, string>
   price_amount: string | number
   cost_price_amount: string | number
+  upstream_enabled?: boolean
   is_active: boolean
   auto_stock_available: number
 }
 
 export interface SupplyPoolLocalProductView {
   id: number
-  title_json: Record<string, string>
+  slug?: string
+  title?: Record<string, string>
+  title_json?: Record<string, string>
   fulfillment_type: string
   has_manual_form_schema: boolean
+  upstream_enabled?: boolean
   is_active: boolean
   price_amount: string | number
   cost_price_amount: string | number
@@ -477,10 +484,52 @@ export interface SupplyPoolPlan {
   currency: string
   status: string
   shortage_reason: string
+  decision_snapshot_json?: string
   next_leg_seq: number
   legs?: SupplyPoolLeg[]
   created_at: string
   updated_at: string
+}
+
+export interface ProductAgentSKUMatrixRow {
+  local_sku: SupplyPoolLocalSKUView
+  pooled: boolean
+  effective_cost: string
+  visible_stock: number
+  unlimited_stock: boolean
+  tier_prices: AgentTierPrice[]
+}
+
+export interface ProductAgentMatrixView {
+  product: SupplyPoolLocalProductView
+  tiers: AgentTier[]
+  items: ProductAgentSKUMatrixRow[]
+}
+
+export interface SaveAgentTierPayload {
+  name: Record<string, string>
+  slug: string
+  sort_order: number
+  spend_threshold: number
+  recharge_threshold: number
+  default_discount_rate: number
+  is_active?: boolean
+}
+
+export interface SaveAgentTierPriceItemPayload {
+  agent_tier_id: number
+  sku_id: number
+  pricing_mode: 'fixed' | 'cost_markup'
+  fixed_price: number
+  markup_percent: number
+  markup_fixed: number
+  rounding_mode: 'none' | 'ceil_tenth' | 'ceil_int'
+  min_price: number
+}
+
+export interface ClearAgentTierPriceItemPayload {
+  agent_tier_id: number
+  sku_id: number
 }
 
 export interface SaveSupplyPoolSKUPolicyPayload {
@@ -844,6 +893,26 @@ export const adminAPI = {
   retrySupplyPoolShortage: (id: number) => api.post(`/admin/supply-pool/plans/${id}/retry`),
   manualFillSupplyPoolShortage: (id: number, data: { payload: string }) => api.post(`/admin/supply-pool/plans/${id}/manual-fill`, data),
   partialDeliverSupplyPoolShortage: (id: number, data?: { remark?: string }) => api.post(`/admin/supply-pool/plans/${id}/partial-deliver`, data || {}),
+  getSupplyPoolProductBadges: () => api.get('/admin/supply-pool/product-badges'),
+  getAgentTiers: (params?: { only_active?: boolean }) => api.get('/admin/supply-pool/agent-tiers', { params }),
+  createAgentTier: (data: SaveAgentTierPayload) => api.post('/admin/supply-pool/agent-tiers', data),
+  updateAgentTier: (id: number, data: SaveAgentTierPayload) => api.put(`/admin/supply-pool/agent-tiers/${id}`, data),
+  deleteAgentTier: (id: number) => api.delete(`/admin/supply-pool/agent-tiers/${id}`),
+  getProductAgentMatrix: (productId: number) => api.get(`/admin/supply-pool/agent-matrix/${productId}`),
+  saveProductAgentPrices: (
+    productId: number,
+    data: { items: SaveAgentTierPriceItemPayload[]; clears: ClearAgentTierPriceItemPayload[] },
+  ) => api.post(`/admin/supply-pool/agent-matrix/${productId}/prices`, data),
+  setProductAgentExposure: (
+    productId: number,
+    data: { upstream_enabled?: boolean; sku_enabled?: Record<number, boolean> },
+  ) => api.put(`/admin/supply-pool/agent-matrix/${productId}/exposure`, data),
+  batchSetProductsAgentExposure: (data: { product_ids: number[]; upstream_enabled: boolean }) =>
+    api.post('/admin/supply-pool/agent-exposure/batch', data),
+  getOrderTrace: (orderId: number) => api.get(`/admin/supply-pool/order-trace/${orderId}`),
+  getApiCredentialPolicy: () => api.get('/admin/supply-pool/credential-policy'),
+  saveApiCredentialPolicy: (data: { min_spend_or_recharge_amount: number; api_doc_url: string }) =>
+    api.put('/admin/supply-pool/credential-policy', data),
 
   // 对账管理
   runReconciliation: (data: { connection_id: number; type: string; time_range_start: string; time_range_end: string }) => api.post('/admin/reconciliation/run', data),
@@ -857,6 +926,8 @@ export const adminAPI = {
   approveApiCredential: (id: number) => api.post(`/admin/api-credentials/${id}/approve`),
   rejectApiCredential: (id: number, data: { reason: string }) => api.post(`/admin/api-credentials/${id}/reject`, data),
   updateApiCredentialStatus: (id: number, data: { is_active: boolean }) => api.put(`/admin/api-credentials/${id}/status`, data),
+  updateApiCredentialAgentTier: (id: number, data: { override_agent_tier_id: number | null }) =>
+    api.put(`/admin/api-credentials/${id}/agent-tier`, data),
   deleteApiCredential: (id: number) => api.delete(`/admin/api-credentials/${id}`),
 
   // Channel Clients (Bot Clients)

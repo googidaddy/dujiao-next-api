@@ -127,19 +127,32 @@ func (s *Service) dispatchLeafOrder(leafOrderID uint) (bool, error) {
 	// 若本地尾货已完全满足整单数量，无需请求任何外部上游，直接秒发闭环！
 	if localConsumed >= snap.Quantity {
 		merged, _ := supplypooldomain.MergePayloads(localPayload)
+		decisionJSON := supplypooldomain.BuildDecisionSnapshotJSON(
+			snap.Quantity,
+			localConsumed,
+			snap.TotalAmount.Decimal,
+			minProfitTotal,
+			pol.Sources,
+			nil,
+			0,
+			decimal.Zero,
+			s.connectionNameMap(),
+			now,
+		)
 		plan := &supplypooldomain.PoolPlan{
-			LocalOrderID:      snap.ID,
-			LocalOrderNo:      snap.OrderNo,
-			LocalProductID:    snap.ProductID,
-			LocalSKUID:        snap.SKUID,
-			TotalQuantity:     snap.Quantity,
-			FulfilledQuantity: localConsumed,
-			LocalSellTotal:    snap.TotalAmount,
-			MinProfitTotal:    money.FromDecimal(minProfitTotal),
-			ActualCostTotal:   money.FromDecimal(decimal.Zero),
-			LocalAutoPayload:  merged,
-			LocalAutoQuantity: localConsumed,
-			Status:            supplypooldomain.PlanStatusFulfilled,
+			LocalOrderID:         snap.ID,
+			LocalOrderNo:         snap.OrderNo,
+			LocalProductID:       snap.ProductID,
+			LocalSKUID:           snap.SKUID,
+			TotalQuantity:        snap.Quantity,
+			FulfilledQuantity:    localConsumed,
+			LocalSellTotal:       snap.TotalAmount,
+			MinProfitTotal:       money.FromDecimal(minProfitTotal),
+			ActualCostTotal:      money.FromDecimal(decimal.Zero),
+			LocalAutoPayload:     merged,
+			LocalAutoQuantity:    localConsumed,
+			Status:               supplypooldomain.PlanStatusFulfilled,
+			DecisionSnapshotJSON: decisionJSON,
 		}
 		if err := s.repo.CreatePlanWithInitialLegs(plan, nil); err != nil && !errors.Is(err, supplypoolcontract.ErrPlanAlreadyExists) {
 			return true, err
@@ -184,21 +197,35 @@ func (s *Service) dispatchLeafOrder(leafOrderID uint) (bool, error) {
 		shortageReason = fmt.Sprintf("候选库存仅够分配 %d/%d 件，剩余 %d 件待已发分片完成后转入补齐", allocQty, remNeed, remNeed-allocQty)
 	}
 
+	decisionJSON := supplypooldomain.BuildDecisionSnapshotJSON(
+		snap.Quantity,
+		localConsumed,
+		snap.TotalAmount.Decimal,
+		minProfitTotal,
+		pol.Sources,
+		allocs,
+		allocQty,
+		allocCost,
+		s.connectionNameMap(),
+		now,
+	)
+
 	plan := &supplypooldomain.PoolPlan{
-		LocalOrderID:      snap.ID,
-		LocalOrderNo:      snap.OrderNo,
-		LocalProductID:    snap.ProductID,
-		LocalSKUID:        snap.SKUID,
-		TotalQuantity:     snap.Quantity,
-		FulfilledQuantity: localConsumed,
-		LocalSellTotal:    snap.TotalAmount,
-		MinProfitTotal:    money.FromDecimal(minProfitTotal),
-		ActualCostTotal:   money.FromDecimal(allocCost),
-		LocalAutoPayload:  localPayload,
-		LocalAutoQuantity: localConsumed,
-		Status:            initialStatus,
-		ShortageReason:    shortageReason,
-		NextLegSeq:        len(legs),
+		LocalOrderID:         snap.ID,
+		LocalOrderNo:         snap.OrderNo,
+		LocalProductID:       snap.ProductID,
+		LocalSKUID:           snap.SKUID,
+		TotalQuantity:        snap.Quantity,
+		FulfilledQuantity:    localConsumed,
+		LocalSellTotal:       snap.TotalAmount,
+		MinProfitTotal:       money.FromDecimal(minProfitTotal),
+		ActualCostTotal:      money.FromDecimal(allocCost),
+		LocalAutoPayload:     localPayload,
+		LocalAutoQuantity:    localConsumed,
+		Status:               initialStatus,
+		ShortageReason:       shortageReason,
+		DecisionSnapshotJSON: decisionJSON,
+		NextLegSeq:           len(legs),
 	}
 
 	if err := s.repo.CreatePlanWithInitialLegs(plan, legs); err != nil {

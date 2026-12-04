@@ -13,11 +13,47 @@ import (
 // Service API 凭证服务
 type Service struct {
 	credRepo apicredentialcontract.Repository
+	policy   apicredentialcontract.PolicyProvider
 }
 
 // NewService 创建凭证服务
 func NewService(credRepo apicredentialcontract.Repository) *Service {
 	return &Service{credRepo: credRepo}
+}
+
+// SetPolicyProvider 注入申请门槛与文档外链判定器。
+func (s *Service) SetPolicyProvider(policy apicredentialcontract.PolicyProvider) {
+	if s == nil {
+		return
+	}
+	s.policy = policy
+}
+
+// GetEligibility 计算用户当前是否满足 API 凭证申请门槛及可见文档外链。
+func (s *Service) GetEligibility(userID uint, hasApprovedCredential bool) (apicredentialcontract.ApplicantEligibility, error) {
+	if s == nil || s.policy == nil {
+		return apicredentialcontract.ApplicantEligibility{
+			Eligible:       true,
+			Threshold:      "0.00",
+			TotalSpent:     "0.00",
+			TotalRecharged: "0.00",
+		}, nil
+	}
+	return s.policy.EvaluateApplicant(userID, hasApprovedCredential)
+}
+
+func (s *Service) ensureApplyEligible(userID uint) error {
+	if s == nil || s.policy == nil {
+		return nil
+	}
+	elig, err := s.policy.EvaluateApplicant(userID, false)
+	if err != nil {
+		return err
+	}
+	if !elig.Eligible {
+		return apicredentialcontract.ErrThresholdNotMet
+	}
+	return nil
 }
 
 // Apply 用户申请 API 对接权限
@@ -29,6 +65,9 @@ func (s *Service) Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 
 	if existing != nil {
 		if existing.DeletedAt != nil {
+			if err := s.ensureApplyEligible(userID); err != nil {
+				return nil, err
+			}
 			if err := resetApiCredentialForReapply(existing); err != nil {
 				return nil, err
 			}
@@ -44,6 +83,9 @@ func (s *Service) Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 		case constants.ApiCredentialStatusApproved:
 			return nil, apicredentialcontract.ErrExists
 		case constants.ApiCredentialStatusRejected:
+			if err := s.ensureApplyEligible(userID); err != nil {
+				return nil, err
+			}
 			// 允许重新申请，并重置旧审批与凭证痕迹。
 			if err := resetApiCredentialForReapply(existing); err != nil {
 				return nil, err
@@ -55,6 +97,10 @@ func (s *Service) Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 		case constants.ApiCredentialStatusDisabled:
 			return nil, apicredentialcontract.ErrExists
 		}
+	}
+
+	if err := s.ensureApplyEligible(userID); err != nil {
+		return nil, err
 	}
 
 	apiKey, err := generateRandomHex(32)
@@ -226,6 +272,22 @@ func (s *Service) List(filter apicredentialcontract.ListFilter) ([]apicredential
 // Delete 删除凭证
 func (s *Service) Delete(id uint) error {
 	return s.credRepo.Delete(id)
+}
+
+// SetOverrideAgentTier 为指定 API 凭证设置或清除手动锁定的代理等级（nil 表示恢复按消费/充值自动晋升）。
+func (s *Service) SetOverrideAgentTier(id uint, tierID *uint) error {
+	cred, err := s.credRepo.GetByID(id)
+	if err != nil {
+		return err
+	}
+	if cred == nil {
+		return apicredentialcontract.ErrNotFound
+	}
+	if tierID != nil && *tierID == 0 {
+		tierID = nil
+	}
+	cred.OverrideAgentTierID = tierID
+	return s.credRepo.Update(cred)
 }
 
 func generateRandomHex(byteLen int) (string, error) {

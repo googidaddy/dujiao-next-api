@@ -1030,7 +1030,13 @@
       "enabled": "API 已啟用。",
       "disabled": "API 已停用。",
       "toggleFailed": "操作失敗，請稍後重試。",
-      "cancel": "取消"
+      "cancel": "取消",
+      "viewApiDoc": "查看 API 接入文件",
+      "thresholdTitle": "累計消費或累計儲值滿 {amount} 即可解鎖申請",
+      "thresholdDesc": "滿足任一指標即可提交 API 代理開通申請（距最快達標還差 {remaining}）。審批通過後憑證永久有效。",
+      "spentProgress": "累計消費進度",
+      "rechargeProgress": "累計儲值進度",
+      "goRecharge": "前往錢包儲值達標"
     }
   },
   "auth": {

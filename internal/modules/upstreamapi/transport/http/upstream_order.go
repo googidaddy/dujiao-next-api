@@ -95,14 +95,14 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 		errorResponse(c, http.StatusBadRequest, "sku_unavailable", "sku not found")
 		return
 	}
-	if !sku.IsActive {
+	if !sku.IsActive || !sku.UpstreamEnabled {
 		errorResponse(c, http.StatusBadRequest, "sku_unavailable", "sku is not active")
 		return
 	}
 
-	// 验证商品是否上架
+	// 验证商品是否上架且已开启 API 暴露白名单
 	product, err := h.ProductRepository.GetByID(fmt.Sprintf("%d", sku.ProductID))
-	if err != nil || product == nil || !product.IsActive {
+	if err != nil || product == nil || !product.IsActive || !product.UpstreamEnabled {
 		errorResponse(c, http.StatusBadRequest, "product_unavailable", "product is not available")
 		return
 	}
@@ -116,9 +116,11 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 		}
 	}
 
-	// 创建订单（下游订单跳过风控：已通过 API 签名认证，自动钱包扣款，不存在占库存问题）
+	// 创建订单（下游订单跳过风控：已通过 API 签名认证，自动钱包扣款，并按独立代理阶梯价结算）
 	input := CreateOrderInput{
-		UserID: userID,
+		UserID:             userID,
+		ApiCredentialID:    credentialID,
+		IsUpstreamAPIOrder: true,
 		Items: []CreateOrderItem{
 			{
 				ProductID:       sku.ProductID,

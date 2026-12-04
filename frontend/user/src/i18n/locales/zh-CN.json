@@ -978,7 +978,13 @@
       "enabled": "API 已启用。",
       "disabled": "API 已禁用。",
       "toggleFailed": "操作失败，请稍后重试。",
-      "cancel": "取消"
+      "cancel": "取消",
+      "viewApiDoc": "查看 API 接入文档",
+      "thresholdTitle": "累计消费或累计充值满 {amount} 即可解锁申请",
+      "thresholdDesc": "满足任一指标即可提交 API 代理开通申请（距最快达标还差 {remaining}）。审批通过后凭证永久有效。",
+      "spentProgress": "累计消费进度",
+      "rechargeProgress": "累计充值进度",
+      "goRecharge": "前往钱包充值达标"
     }
   },
   "auth": {
