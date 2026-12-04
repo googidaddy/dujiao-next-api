@@ -20,6 +20,7 @@ type AdminService interface {
 	Reject(id uint, reason string) error
 	SetActive(id uint, active bool) error
 	SetOverrideAgentTier(id uint, tierID *uint) error
+	SetIPWhitelist(id uint, entries []string) ([]string, error)
 	Delete(id uint) error
 }
 
@@ -206,4 +207,40 @@ func (h *AdminHandler) UpdateApiCredentialAgentTier(c *gin.Context) {
 		return
 	}
 	response.Success(c, gin.H{"updated": true})
+}
+
+type UpdateApiCredentialIPWhitelistRequest struct {
+	IPWhitelist []string `json:"ip_whitelist"`
+}
+
+// UpdateApiCredentialIPWhitelist 管理员更新指定代理凭证的出口 IP 白名单。
+func (h *AdminHandler) UpdateApiCredentialIPWhitelist(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	var req UpdateApiCredentialIPWhitelistRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	updated, err := h.service.SetIPWhitelist(id, req.IPWhitelist)
+	if err != nil {
+		switch {
+		case errors.Is(err, apicredentialcontract.ErrInvalidIPWhitelist):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.api_credential_ip_whitelist", nil)
+		case errors.Is(err, apicredentialcontract.ErrNotFound):
+			ginutil.RespondError(c, response.CodeNotFound, "error.api_credential_not_found", nil)
+		case errors.Is(err, apicredentialcontract.ErrNotApproved):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.api_credential_not_approved", nil)
+		default:
+			ginutil.RespondError(c, response.CodeInternal, "error.api_credential_update_failed", err)
+		}
+		return
+	}
+	response.Success(c, gin.H{
+		"updated":      true,
+		"ip_whitelist": updated,
+	})
 }

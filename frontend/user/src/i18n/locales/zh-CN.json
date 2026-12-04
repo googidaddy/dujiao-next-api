@@ -979,12 +979,24 @@
       "disabled": "API 已禁用。",
       "toggleFailed": "操作失败，请稍后重试。",
       "cancel": "取消",
-      "viewApiDoc": "查看 API 接入文档",
+      "viewApiDoc": "打开 API 文档",
       "thresholdTitle": "累计消费或累计充值满 {amount} 即可解锁申请",
       "thresholdDesc": "满足任一指标即可提交 API 代理开通申请（距最快达标还差 {remaining}）。审批通过后凭证永久有效。",
       "spentProgress": "累计消费进度",
       "rechargeProgress": "累计充值进度",
-      "goRecharge": "前往钱包充值达标"
+      "goRecharge": "前往钱包充值达标",
+      "ipWhitelistTitle": "服务器出口 IP 白名单",
+      "ipWhitelistBadgeLocked": "未配置 · 接口已锁定",
+      "ipWhitelistBadgeBound": "已绑定 {count} 个 IP",
+      "ipWhitelistDesc": "安全要求：调用采购 API 与自动充值 API 均须先绑定服务器出口公网 IP（支持单 IP 或 /24~/32 网段，最多 20 条，禁止 0.0.0.0/0 或内网地址）。",
+      "ipWhitelistAddCurrent": "+ 填入当前 IP ({ip})",
+      "ipWhitelistEmptyHint": "当前尚未绑定出口公网 IP，所有 API 接口请求将被拒绝（403 ip_whitelist_required）。",
+      "ipWhitelistPlaceholder": "输入公网 IPv4 / IPv6（多个可用逗号分隔），点击保存生效",
+      "ipWhitelistSave": "保存白名单",
+      "ipWhitelistSaving": "保存中...",
+      "ipWhitelistSaved": "IP 白名单已保存并实时生效。",
+      "ipWhitelistSaveFailed": "IP 白名单保存失败，请检查格式后重试。",
+      "ipWhitelistRemoveAria": "移除 IP {ip}"
     }
   },
   "auth": {

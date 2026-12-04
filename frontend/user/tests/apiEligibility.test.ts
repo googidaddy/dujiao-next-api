@@ -81,6 +81,18 @@ test('user locale files define all new apiPanel threshold and doc keys in zh-CN,
     'spentProgress',
     'rechargeProgress',
     'goRecharge',
+    'ipWhitelistTitle',
+    'ipWhitelistBadgeLocked',
+    'ipWhitelistBadgeBound',
+    'ipWhitelistDesc',
+    'ipWhitelistAddCurrent',
+    'ipWhitelistEmptyHint',
+    'ipWhitelistPlaceholder',
+    'ipWhitelistSave',
+    'ipWhitelistSaving',
+    'ipWhitelistSaved',
+    'ipWhitelistSaveFailed',
+    'ipWhitelistRemoveAria',
   ]
   for (const loc of ['zh-CN', 'zh-TW', 'en-US']) {
     const jsonPath = resolve(import.meta.dirname, `../src/i18n/locales/${loc}.json`)

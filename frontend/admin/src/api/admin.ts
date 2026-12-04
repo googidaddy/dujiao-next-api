@@ -928,6 +928,8 @@ export const adminAPI = {
   updateApiCredentialStatus: (id: number, data: { is_active: boolean }) => api.put(`/admin/api-credentials/${id}/status`, data),
   updateApiCredentialAgentTier: (id: number, data: { override_agent_tier_id: number | null }) =>
     api.put(`/admin/api-credentials/${id}/agent-tier`, data),
+  updateApiCredentialIPWhitelist: (id: number, data: { ip_whitelist: string[] }) =>
+    api.put(`/admin/api-credentials/${id}/ip-whitelist`, data),
   deleteApiCredential: (id: number) => api.delete(`/admin/api-credentials/${id}`),
 
   // Channel Clients (Bot Clients)

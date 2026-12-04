@@ -1031,12 +1031,24 @@
       "disabled": "API 已停用。",
       "toggleFailed": "操作失敗，請稍後重試。",
       "cancel": "取消",
-      "viewApiDoc": "查看 API 接入文件",
+      "viewApiDoc": "打開 API 文件",
       "thresholdTitle": "累計消費或累計儲值滿 {amount} 即可解鎖申請",
       "thresholdDesc": "滿足任一指標即可提交 API 代理開通申請（距最快達標還差 {remaining}）。審批通過後憑證永久有效。",
       "spentProgress": "累計消費進度",
       "rechargeProgress": "累計儲值進度",
-      "goRecharge": "前往錢包儲值達標"
+      "goRecharge": "前往錢包儲值達標",
+      "ipWhitelistTitle": "伺服器出口 IP 白名單",
+      "ipWhitelistBadgeLocked": "未配置 · 介面已鎖定",
+      "ipWhitelistBadgeBound": "已綁定 {count} 個 IP",
+      "ipWhitelistDesc": "安全要求：調用採購 API 與自動儲值 API 均須先綁定伺服器出口公網 IP（支援單 IP 或 /24~/32 網段，最多 20 條，禁止 0.0.0.0/0 或內網位址）。",
+      "ipWhitelistAddCurrent": "+ 填入目前 IP ({ip})",
+      "ipWhitelistEmptyHint": "目前尚未綁定出口公網 IP，所有 API 請求將被拒絕（403 ip_whitelist_required）。",
+      "ipWhitelistPlaceholder": "輸入公網 IPv4 / IPv6（多個可用逗號分隔），點擊保存生效",
+      "ipWhitelistSave": "保存白名單",
+      "ipWhitelistSaving": "保存中...",
+      "ipWhitelistSaved": "IP 白名單已保存並即時生效。",
+      "ipWhitelistSaveFailed": "IP 白名單保存失敗，請檢查格式後重試。",
+      "ipWhitelistRemoveAria": "移除 IP {ip}"
     }
   },
   "auth": {

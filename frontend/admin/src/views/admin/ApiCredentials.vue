@@ -14,6 +14,7 @@ import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { ListFetchOptions } from '@/composables/useListRefresh'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { confirmAction } from '@/utils/confirm'
 import { notifyError, notifySuccess } from '@/utils/notify'
@@ -48,6 +49,8 @@ const statusOptions = [
 // Detail dialog
 const showDetail = ref(false)
 const detailCred = ref<AdminApiCredential | null>(null)
+const detailIPText = ref('')
+const savingDetailIP = ref(false)
 
 // Reject dialog
 const showReject = ref(false)
@@ -94,7 +97,30 @@ const formatDate = (d?: string) => d ? new Date(d).toLocaleString() : '-'
 
 const openDetail = (cred: AdminApiCredential) => {
   detailCred.value = cred
+  detailIPText.value = Array.isArray(cred.ip_whitelist) ? cred.ip_whitelist.join('\n') : ''
   showDetail.value = true
+}
+
+const handleSaveDetailIPWhitelist = async () => {
+  if (!detailCred.value) return
+  savingDetailIP.value = true
+  try {
+    const entries = detailIPText.value
+      .split(/[\r\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const res = await adminAPI.updateApiCredentialIPWhitelist(detailCred.value.id, { ip_whitelist: entries })
+    const saved = Array.isArray(res.data?.data?.ip_whitelist) ? res.data.data.ip_whitelist : entries
+    detailCred.value.ip_whitelist = saved
+    detailIPText.value = saved.join('\n')
+    const row = credentials.value.find((x) => x.id === detailCred.value?.id)
+    if (row) row.ip_whitelist = saved
+    notifySuccess(t('apiCredentials.ipWhitelist.saved'))
+  } catch (e: any) {
+    notifyError(e?.response?.data?.message || e.message)
+  } finally {
+    savingDetailIP.value = false
+  }
 }
 
 const handleApprove = async (id: number) => {
@@ -248,6 +274,7 @@ onMounted(() => {
             <TableHead class="min-w-[100px]">{{ t('apiCredentials.columns.apiKey') }}</TableHead>
             <TableHead class="min-w-[100px]">{{ t('apiCredentials.columns.status') }}</TableHead>
             <TableHead class="min-w-[170px]">{{ t('apiCredentials.columns.agentTier') }}</TableHead>
+            <TableHead class="min-w-[130px]">{{ t('apiCredentials.columns.ipWhitelist') }}</TableHead>
             <TableHead class="min-w-[90px]">{{ t('apiCredentials.columns.isActive') }}</TableHead>
             <TableHead class="min-w-[100px]">{{ t('apiCredentials.columns.lastUsedAt') }}</TableHead>
             <TableHead class="min-w-[100px]">{{ t('apiCredentials.columns.createdAt') }}</TableHead>
@@ -256,12 +283,12 @@ onMounted(() => {
         </TableHeader>
         <TableBody>
           <TableRow v-if="loading">
-            <TableCell :colspan="9" class="p-0">
-              <TableSkeleton :columns="9" :rows="5" />
+            <TableCell :colspan="10" class="p-0">
+              <TableSkeleton :columns="10" :rows="5" />
             </TableCell>
           </TableRow>
           <TableRow v-else-if="credentials.length === 0">
-            <TableCell :colspan="9" class="text-center py-8 text-muted-foreground">{{ t('apiCredentials.empty') }}</TableCell>
+            <TableCell :colspan="10" class="text-center py-8 text-muted-foreground">{{ t('apiCredentials.empty') }}</TableCell>
           </TableRow>
           <TableRow v-for="cred in credentials" :key="cred.id">
             <TableCell><IdCell :value="cred.id" /></TableCell>
@@ -305,6 +332,17 @@ onMounted(() => {
                   </SelectItem>
                 </SelectContent>
               </Select>
+              <span v-else class="text-xs text-muted-foreground">-</span>
+            </TableCell>
+            <TableCell class="min-w-[130px]">
+              <template v-if="cred.status === 'approved'">
+                <Badge v-if="cred.ip_whitelist?.length" variant="default" class="cursor-pointer font-mono text-xs" @click="openDetail(cred)">
+                  {{ t('apiCredentials.ipWhitelist.count', { count: cred.ip_whitelist.length }) }}
+                </Badge>
+                <Badge v-else variant="secondary" class="cursor-pointer text-xs" @click="openDetail(cred)">
+                  {{ t('apiCredentials.ipWhitelist.unset') }}
+                </Badge>
+              </template>
               <span v-else class="text-xs text-muted-foreground">-</span>
             </TableCell>
             <TableCell class="min-w-[90px]">
@@ -400,6 +438,20 @@ onMounted(() => {
             <span>{{ detailCred.is_active ? 'ON' : 'OFF' }}</span>
             <span class="text-muted-foreground">{{ t('apiCredentials.columns.agentTier') }}</span>
             <span>{{ tierNameById(detailCred.override_agent_tier_id) }}</span>
+            <template v-if="detailCred.status === 'approved'">
+              <span class="text-muted-foreground">{{ t('apiCredentials.columns.ipWhitelist') }}</span>
+              <div class="space-y-2">
+                <Textarea
+                  v-model="detailIPText"
+                  rows="3"
+                  class="font-mono text-xs"
+                  :placeholder="t('apiCredentials.ipWhitelist.placeholder')"
+                />
+                <Button size="xs" :disabled="savingDetailIP" @click="handleSaveDetailIPWhitelist">
+                  {{ t('apiCredentials.ipWhitelist.save') }}
+                </Button>
+              </div>
+            </template>
             <template v-if="detailCred.reject_reason">
               <span class="text-muted-foreground">{{ t('apiCredentials.detail.rejectReason') }}</span>
               <span class="text-destructive">{{ detailCred.reject_reason }}</span>

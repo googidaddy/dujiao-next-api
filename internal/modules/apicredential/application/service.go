@@ -130,6 +130,7 @@ func resetApiCredentialForReapply(cred *apicredentialdomain.ApiCredential) error
 	cred.ApprovedAt = nil
 	cred.LastUsedAt = nil
 	cred.IsActive = false
+	cred.IPWhitelist = []string{}
 	cred.DeletedAt = nil
 	return nil
 }
@@ -160,6 +161,9 @@ func (s *Service) Approve(id uint) (*apicredentialdomain.ApiCredential, string, 
 	cred.ApprovedAt = &now
 	cred.IsActive = true
 	cred.RejectReason = ""
+	if cred.IPWhitelist == nil {
+		cred.IPWhitelist = []string{}
+	}
 
 	if err := s.credRepo.Update(cred); err != nil {
 		return nil, "", err
@@ -256,17 +260,86 @@ func (s *Service) RegenerateByUserID(userID uint) (string, error) {
 
 // GetByUserID 获取用户的凭证
 func (s *Service) GetByUserID(userID uint) (*apicredentialdomain.ApiCredential, error) {
-	return s.credRepo.GetByUserID(userID)
+	cred, err := s.credRepo.GetByUserID(userID)
+	if err != nil || cred == nil {
+		return cred, err
+	}
+	if cred.IPWhitelist == nil {
+		cred.IPWhitelist = []string{}
+	}
+	return cred, nil
 }
 
 // GetByID 根据 ID 获取凭证
 func (s *Service) GetByID(id uint) (*apicredentialdomain.ApiCredential, error) {
-	return s.credRepo.GetByID(id)
+	cred, err := s.credRepo.GetByID(id)
+	if err != nil || cred == nil {
+		return cred, err
+	}
+	if cred.IPWhitelist == nil {
+		cred.IPWhitelist = []string{}
+	}
+	return cred, nil
 }
 
 // List 列表查询
 func (s *Service) List(filter apicredentialcontract.ListFilter) ([]apicredentialdomain.ApiCredential, int64, error) {
-	return s.credRepo.List(filter)
+	items, total, err := s.credRepo.List(filter)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range items {
+		if items[i].IPWhitelist == nil {
+			items[i].IPWhitelist = []string{}
+		}
+	}
+	return items, total, nil
+}
+
+// SetIPWhitelist 管理员更新指定 API 凭证的公网出口 IP 白名单。
+func (s *Service) SetIPWhitelist(id uint, entries []string) ([]string, error) {
+	normalized, err := apicredentialcontract.NormalizePublicIPWhitelist(entries)
+	if err != nil {
+		return nil, err
+	}
+	cred, err := s.credRepo.GetByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if cred == nil {
+		return nil, apicredentialcontract.ErrNotFound
+	}
+	if cred.Status != constants.ApiCredentialStatusApproved {
+		return nil, apicredentialcontract.ErrNotApproved
+	}
+	cred.IPWhitelist = normalized
+	if err := s.credRepo.Update(cred); err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
+// SetIPWhitelistByUserID 用户更新本人已审批 API 凭证的公网出口 IP 白名单。
+func (s *Service) SetIPWhitelistByUserID(userID uint, entries []string) ([]string, error) {
+	normalized, err := apicredentialcontract.NormalizePublicIPWhitelist(entries)
+	if err != nil {
+		return nil, err
+	}
+	cred, err := s.credRepo.GetByUserID(userID)
+	if err != nil {
+		return nil, err
+	}
+	if cred == nil {
+		return nil, apicredentialcontract.ErrNotFound
+	}
+	if cred.Status != constants.ApiCredentialStatusApproved {
+		return nil, apicredentialcontract.ErrNotApproved
+	}
+	cred.IPWhitelist = normalized
+	if err := s.credRepo.Update(cred); err != nil {
+		return nil, err
+	}
+	return normalized, nil
 }
 
 // Delete 删除凭证

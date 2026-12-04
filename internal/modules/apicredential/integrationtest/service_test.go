@@ -211,3 +211,77 @@ func TestApiCredentialServiceApplyBlocksApprovedAndDisabled(t *testing.T) {
 		})
 	}
 }
+
+func TestApiCredentialPublicIPWhitelistValidationAndPersistence(t *testing.T) {
+	svc, repo, _ := setupApiCredentialServiceTest(t)
+
+	pending, err := svc.Apply(2001)
+	if err != nil {
+		t.Fatalf("apply failed: %v", err)
+	}
+	if _, err := svc.SetIPWhitelistByUserID(2001, []string{"198.51.100.42"}); !errors.Is(err, apicredentialcontract.ErrNotApproved) {
+		t.Fatalf("expected ErrNotApproved on pending credential, got %v", err)
+	}
+
+	approved, _, err := svc.Approve(pending.ID)
+	if err != nil {
+		t.Fatalf("approve failed: %v", err)
+	}
+	if len(approved.IPWhitelist) != 0 {
+		t.Fatalf("expected empty default whitelist, got %v", approved.IPWhitelist)
+	}
+	if apicredentialcontract.AllowsPublicIP(approved.IPWhitelist, "198.51.100.42") {
+		t.Fatal("empty whitelist must fail closed")
+	}
+
+	invalidRules := [][]string{
+		{"0.0.0.0/0"},
+		{"::/0"},
+		{"*"},
+		{"127.0.0.1"},
+		{"::1"},
+		{"10.0.0.1"},
+		{"172.16.5.4"},
+		{"192.168.1.1"},
+		{"100.64.0.1"},
+		{"198.51.0.0/16"},
+		{"2001:db8::/32"},
+	}
+	for _, rules := range invalidRules {
+		if _, err := svc.SetIPWhitelistByUserID(2001, rules); !errors.Is(err, apicredentialcontract.ErrInvalidIPWhitelist) {
+			t.Fatalf("expected ErrInvalidIPWhitelist for %v, got %v", rules, err)
+		}
+	}
+
+	saved, err := svc.SetIPWhitelistByUserID(2001, []string{
+		" 198.51.100.42, 203.0.113.99/24\n198.51.100.42 ",
+		"2001:db8:abcd::/48",
+	})
+	if err != nil {
+		t.Fatalf("set whitelist failed: %v", err)
+	}
+	want := []string{"198.51.100.42", "203.0.113.0/24", "2001:db8:abcd::/48"}
+	if fmt.Sprint(saved) != fmt.Sprint(want) {
+		t.Fatalf("saved=%v want=%v", saved, want)
+	}
+
+	persisted, err := repo.GetByID(approved.ID)
+	if err != nil || persisted == nil {
+		t.Fatalf("get persisted failed: %v", err)
+	}
+	if fmt.Sprint(persisted.IPWhitelist) != fmt.Sprint(want) {
+		t.Fatalf("persisted=%v want=%v", persisted.IPWhitelist, want)
+	}
+	if !apicredentialcontract.AllowsPublicIP(persisted.IPWhitelist, "198.51.100.42") {
+		t.Fatal("expected exact IPv4 match")
+	}
+	if !apicredentialcontract.AllowsPublicIP(persisted.IPWhitelist, "203.0.113.200") {
+		t.Fatal("expected /24 CIDR match")
+	}
+	if !apicredentialcontract.AllowsPublicIP(persisted.IPWhitelist, "2001:db8:abcd::1") {
+		t.Fatal("expected IPv6 /48 match")
+	}
+	if apicredentialcontract.AllowsPublicIP(persisted.IPWhitelist, "198.51.100.43") {
+		t.Fatal("unexpected non-whitelisted IP match")
+	}
+}

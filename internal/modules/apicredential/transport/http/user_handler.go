@@ -2,6 +2,7 @@ package apicredentialhttp
 
 import (
 	"errors"
+	"net/netip"
 
 	apicredentialdomain "github.com/dujiao-next/internal/modules/apicredential/domain"
 
@@ -20,6 +21,7 @@ type UserService interface {
 	Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 	RegenerateByUserID(userID uint) (string, error)
 	SetActiveByUserID(userID uint, active bool) error
+	SetIPWhitelistByUserID(userID uint, entries []string) ([]string, error)
 }
 
 type UserHandler struct {
@@ -67,9 +69,17 @@ func (h *UserHandler) GetMyApiCredential(c *gin.Context) {
 	}
 
 	if cred.Status == constants.ApiCredentialStatusApproved {
+		ipWhitelist := cred.IPWhitelist
+		if ipWhitelist == nil {
+			ipWhitelist = []string{}
+		}
 		result["api_key"] = cred.ApiKey
+		result["ip_whitelist"] = ipWhitelist
 		result["approved_at"] = cred.ApprovedAt
 		result["last_used_at"] = cred.LastUsedAt
+		if addr, parseErr := netip.ParseAddr(c.ClientIP()); parseErr == nil && apicredentialcontract.IsPublicUnicastAddr(addr) {
+			result["client_ip"] = addr.Unmap().String()
+		}
 		// Secret 末 4 位（掩码展示）
 		if len(cred.ApiSecret) >= 4 {
 			result["api_secret_tail"] = cred.ApiSecret[len(cred.ApiSecret)-4:]
@@ -163,4 +173,43 @@ func (h *UserHandler) UpdateMyApiCredentialStatus(c *gin.Context) {
 	}
 
 	response.Success(c, gin.H{"updated": true})
+}
+
+// UpdateMyApiCredentialIPWhitelistRequest 更新出口 IP 白名单请求
+type UpdateMyApiCredentialIPWhitelistRequest struct {
+	IPWhitelist []string `json:"ip_whitelist"`
+}
+
+// UpdateMyApiCredentialIPWhitelist 更新本人 API 凭证的服务器出口 IP 白名单
+func (h *UserHandler) UpdateMyApiCredentialIPWhitelist(c *gin.Context) {
+	userID, ok := ginutil.GetUserID(c)
+	if !ok {
+		return
+	}
+
+	var req UpdateMyApiCredentialIPWhitelistRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+
+	updated, err := h.service.SetIPWhitelistByUserID(userID, req.IPWhitelist)
+	if err != nil {
+		switch {
+		case errors.Is(err, apicredentialcontract.ErrInvalidIPWhitelist):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.api_credential_ip_whitelist", nil)
+		case errors.Is(err, apicredentialcontract.ErrNotFound):
+			ginutil.RespondError(c, response.CodeNotFound, "error.api_credential_not_found", nil)
+		case errors.Is(err, apicredentialcontract.ErrNotApproved):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.api_credential_not_approved", nil)
+		default:
+			ginutil.RespondError(c, response.CodeInternal, "error.api_credential_update_failed", err)
+		}
+		return
+	}
+
+	response.Success(c, gin.H{
+		"updated":      true,
+		"ip_whitelist": updated,
+	})
 }

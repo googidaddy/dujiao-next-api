@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	apicredentialcontract "github.com/dujiao-next/internal/modules/apicredential/contract"
 	apicredentialdomain "github.com/dujiao-next/internal/modules/apicredential/domain"
 
 	"github.com/dujiao-next/internal/constants"
@@ -58,6 +59,14 @@ func UpstreamAPIAuthMiddleware(credRepo UpstreamCredentialStore) gin.HandlerFunc
 		}
 		if cred.User == nil || cred.User.Status != constants.UserStatusActive {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"ok": false, "error_code": "user_disabled", "error_message": "user account is disabled"})
+			return
+		}
+		if len(cred.IPWhitelist) == 0 {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"ok": false, "error_code": "ip_whitelist_required", "error_message": "ip whitelist is required before calling api"})
+			return
+		}
+		if !apicredentialcontract.AllowsPublicIP(cred.IPWhitelist, c.ClientIP()) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"ok": false, "error_code": "ip_not_whitelisted", "error_message": "client ip is not in whitelist"})
 			return
 		}
 

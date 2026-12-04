@@ -16,6 +16,7 @@ type ApiCredential struct {
 	RejectReason        string     `gorm:"type:varchar(500)" json:"reject_reason,omitempty"`
 	ApprovedAt          *time.Time `json:"approved_at,omitempty"`
 	IsActive            bool       `gorm:"not null;default:false" json:"is_active"`
+	IPWhitelist         []string   `gorm:"type:text;serializer:json" json:"ip_whitelist"`
 	OverrideAgentTierID *uint      `gorm:"index" json:"override_agent_tier_id"`
 	LastUsedAt          *time.Time `json:"last_used_at,omitempty"`
 	CreatedAt           time.Time  `gorm:"index" json:"created_at"`

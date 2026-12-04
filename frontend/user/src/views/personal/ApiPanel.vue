@@ -224,6 +224,84 @@
                 </div>
               </div>
 
+              <!-- Server Outbound IP Whitelist -->
+              <div
+                class="rounded-2xl border-2 p-4 sm:p-5 space-y-3.5 transition-colors"
+                :class="ipWhitelistItems.length === 0 ? 'border-warning/50 bg-warning/5' : 'border-border bg-secondary/60'"
+              >
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-sm font-semibold text-foreground">{{ t('personalCenter.apiPanel.ipWhitelistTitle') }}</span>
+                      <Badge :variant="ipWhitelistItems.length === 0 ? 'secondary' : 'default'" size="sm">
+                        {{
+                          ipWhitelistItems.length === 0
+                            ? t('personalCenter.apiPanel.ipWhitelistBadgeLocked')
+                            : t('personalCenter.apiPanel.ipWhitelistBadgeBound', { count: ipWhitelistItems.length })
+                        }}
+                      </Badge>
+                    </div>
+                    <p class="mt-1 text-xs text-muted-foreground">
+                      {{ t('personalCenter.apiPanel.ipWhitelistDesc') }}
+                    </p>
+                  </div>
+                  <Button
+                    v-if="canQuickAddCurrentIP"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    :disabled="savingWhitelist"
+                    @click="handleAddCurrentIP"
+                  >
+                    {{ t('personalCenter.apiPanel.ipWhitelistAddCurrent', { ip: credential.client_ip }) }}
+                  </Button>
+                </div>
+
+                <div v-if="ipWhitelistItems.length > 0" class="flex flex-wrap gap-2">
+                  <span
+                    v-for="(ip, idx) in ipWhitelistItems"
+                    :key="ip"
+                    class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-xs font-semibold text-foreground"
+                  >
+                    <span class="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span>{{ ip }}</span>
+                    <button
+                      type="button"
+                      class="ml-0.5 text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
+                      :disabled="savingWhitelist"
+                      :aria-label="t('personalCenter.apiPanel.ipWhitelistRemoveAria', { ip })"
+                      @click="handleRemoveWhitelistIP(idx)"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                </div>
+                <p v-else class="text-xs font-medium text-warning">
+                  {{ t('personalCenter.apiPanel.ipWhitelistEmptyHint') }}
+                </p>
+
+                <div class="flex flex-wrap gap-2 pt-0.5">
+                  <input
+                    v-model="ipInput"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :placeholder="t('personalCenter.apiPanel.ipWhitelistPlaceholder')"
+                    class="min-w-[200px] flex-1 rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                    @keyup.enter="handleAddWhitelistInput"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    class="font-bold"
+                    :disabled="savingWhitelist || !ipInput.trim()"
+                    @click="handleAddWhitelistInput"
+                  >
+                    {{ savingWhitelist ? t('personalCenter.apiPanel.ipWhitelistSaving') : t('personalCenter.apiPanel.ipWhitelistSave') }}
+                  </Button>
+                </div>
+              </div>
+
               <!-- Enable / Disable toggle -->
               <div class="rounded-2xl bg-secondary/60 p-4">
                 <div class="flex items-center justify-between">
@@ -289,6 +367,8 @@ interface CredentialData {
   id: number
   api_key: string
   api_secret_masked?: string
+  ip_whitelist?: string[]
+  client_ip?: string
   status: string
   is_active: boolean
   reject_reason?: string
@@ -298,6 +378,8 @@ interface CredentialData {
 
 const loading = ref(true)
 const submitting = ref(false)
+const savingWhitelist = ref(false)
+const ipInput = ref('')
 const credential = ref<CredentialData | null>(null)
 const eligibility = ref<RawApplicantEligibility | null>(null)
 const panelAlert = ref<PageAlert | null>(null)
@@ -308,6 +390,15 @@ const hasViewedSecret = ref(false)
 const eligibilityState = computed(() =>
   resolveApiEligibilityState(eligibility.value, credential.value?.status ?? null),
 )
+
+const ipWhitelistItems = computed(() =>
+  Array.isArray(credential.value?.ip_whitelist) ? credential.value!.ip_whitelist! : [],
+)
+
+const canQuickAddCurrentIP = computed(() => {
+  const ip = credential.value?.client_ip?.trim()
+  return Boolean(ip && !ipWhitelistItems.value.includes(ip))
+})
 
 const maskedSecret = computed(() => {
   if (credential.value?.api_secret_masked) {
@@ -464,6 +555,53 @@ const copyToClipboard = async (text: string) => {
       message: t('personalCenter.apiPanel.copyFailed'),
     }
   }
+}
+
+const persistIPWhitelist = async (nextEntries: string[], clearInputOnSuccess = false) => {
+  if (!credential.value) return
+  savingWhitelist.value = true
+  panelAlert.value = null
+  try {
+    const response = await apiCredentialAPI.updateIPWhitelist({ ip_whitelist: nextEntries })
+    const saved = response.data?.data?.ip_whitelist
+    credential.value.ip_whitelist = Array.isArray(saved) ? saved : nextEntries
+    if (clearInputOnSuccess) {
+      ipInput.value = ''
+    }
+    panelAlert.value = {
+      level: 'success',
+      message: t('personalCenter.apiPanel.ipWhitelistSaved'),
+    }
+  } catch (err: any) {
+    panelAlert.value = {
+      level: 'error',
+      message: err?.message || t('personalCenter.apiPanel.ipWhitelistSaveFailed'),
+    }
+  } finally {
+    savingWhitelist.value = false
+  }
+}
+
+const handleAddWhitelistInput = async () => {
+  const raw = ipInput.value.trim()
+  if (!raw) return
+  const parts = raw
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (parts.length === 0) return
+  await persistIPWhitelist([...ipWhitelistItems.value, ...parts], true)
+}
+
+const handleAddCurrentIP = async () => {
+  const ip = credential.value?.client_ip?.trim()
+  if (!ip) return
+  await persistIPWhitelist([...ipWhitelistItems.value, ip], false)
+}
+
+const handleRemoveWhitelistIP = async (idx: number) => {
+  const next = ipWhitelistItems.value.filter((_, i) => i !== idx)
+  await persistIPWhitelist(next, false)
 }
 
 onMounted(() => {

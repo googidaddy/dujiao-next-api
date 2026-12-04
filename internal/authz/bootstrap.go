@@ -168,6 +168,7 @@ func BuiltinRoleSeeds() []RoleSeed {
 				{Object: "/admin/api-credentials/:id/reject", Action: "POST"},
 				{Object: "/admin/api-credentials/:id/status", Action: "PUT"},
 				{Object: "/admin/api-credentials/:id/agent-tier", Action: "PUT"},
+				{Object: "/admin/api-credentials/:id/ip-whitelist", Action: "PUT"},
 				{Object: "/admin/upstream-products", Action: "GET"},
 				{Object: "/admin/upstream-categories", Action: "GET"},
 				{Object: "/admin/upstream-category-counts", Action: "GET"},

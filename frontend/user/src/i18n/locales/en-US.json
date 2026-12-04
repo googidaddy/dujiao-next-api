@@ -1031,12 +1031,24 @@
       "disabled": "API disabled.",
       "toggleFailed": "Operation failed, please try again later.",
       "cancel": "Cancel",
-      "viewApiDoc": "API Documentation",
+      "viewApiDoc": "Open API Docs",
       "thresholdTitle": "Reach {amount} in cumulative spend or recharge to unlock API application",
       "thresholdDesc": "Meeting either requirement unlocks API agent application ({remaining} remaining on your closest track). Approved credentials remain permanently valid.",
       "spentProgress": "Cumulative Spend",
       "rechargeProgress": "Cumulative Recharge",
-      "goRecharge": "Top Up Wallet"
+      "goRecharge": "Top Up Wallet",
+      "ipWhitelistTitle": "Server Outbound IP Allowlist",
+      "ipWhitelistBadgeLocked": "Not Set · API Locked",
+      "ipWhitelistBadgeBound": "{count} IP(s) Bound",
+      "ipWhitelistDesc": "Security requirement: Bind your server outbound public IPs before calling procurement or recharge APIs (single IP or /24~/32 CIDR, max 20 entries; 0.0.0.0/0 and private ranges are forbidden).",
+      "ipWhitelistAddCurrent": "+ Add Current IP ({ip})",
+      "ipWhitelistEmptyHint": "No outbound public IP bound yet. All API calls will be rejected with 403 ip_whitelist_required.",
+      "ipWhitelistPlaceholder": "Enter public IPv4 / IPv6 (comma-separated) and save",
+      "ipWhitelistSave": "Save Allowlist",
+      "ipWhitelistSaving": "Saving...",
+      "ipWhitelistSaved": "IP allowlist saved and active immediately.",
+      "ipWhitelistSaveFailed": "Failed to save IP allowlist. Check format and retry.",
+      "ipWhitelistRemoveAria": "Remove IP {ip}"
     }
   },
   "auth": {
