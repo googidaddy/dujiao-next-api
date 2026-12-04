@@ -36,6 +36,7 @@ var (
 	ErrInviteCodeRequired           = errors.New("invite code required")
 	ErrInviteCodeInvalid            = errors.New("invite code invalid")
 	ErrInviteTicketInvalid          = errors.New("invite ticket invalid")
+	ErrResetTemporarilyUnavailable  = errors.New("password reset temporarily unavailable")
 )
 
 var errExternalIdentityUnbindLocked = errors.New("external identity unbind would lock account")

@@ -51,6 +51,8 @@ type Service struct {
 	memberLevelSvc        MemberLevelAssigner
 	authUnitOfWork        AuthUnitOfWork
 	inviteCodes           InviteCodeChecker
+	resetQuotaGuard       ResetSendQuotaGuard
+	resetAlertNotifier    ResetAlertNotifier
 }
 
 type MemberLevelAssigner interface {
@@ -83,6 +85,18 @@ func (s *Service) SetAuthUnitOfWork(unitOfWork AuthUnitOfWork) {
 // verification emails.
 func (s *Service) SetEmailBrandResolver(resolver mailbrand.Resolver) {
 	s.emailBrandResolver = resolver
+}
+
+// SetResetSendQuotaGuard configures Redis/in-memory concurrency locking,
+// anti-enumeration cooldowns, per-email caps, and global SMTP circuit breakers.
+func (s *Service) SetResetSendQuotaGuard(guard ResetSendQuotaGuard) {
+	s.resetQuotaGuard = guard
+}
+
+// SetResetAlertNotifier configures operator notifications when the global
+// password-reset circuit breaker trips.
+func (s *Service) SetResetAlertNotifier(notifier ResetAlertNotifier) {
+	s.resetAlertNotifier = notifier
 }
 
 // NewService 创建用户认证服务
@@ -255,17 +269,82 @@ func (s *Service) SendVerifyCode(ctx context.Context, email, purpose, locale, in
 	var codeUserID *uint
 
 	if purpose == constants.VerifyPurposeReset {
+		if s.resetQuotaGuard != nil {
+			unlock, lockErr := s.resetQuotaGuard.AcquireShortLock(ctx, normalized)
+			if lockErr != nil {
+				return lockErr
+			}
+			defer unlock()
+		}
+
+		// 统一发送冷却先于用户存在性查询执行，确保未注册邮箱与已注册邮箱在 60s 内重复点击表现完全一致，消除枚举旁路。
+		var releaseCooldown func(context.Context)
+		if s.resetQuotaGuard != nil {
+			interval := time.Duration(resolveSendIntervalSeconds(s.cfg.Email.VerifyCode)) * time.Second
+			allowed, release, cdErr := s.resetQuotaGuard.ReserveCooldown(ctx, normalized, interval)
+			if cdErr != nil {
+				return cdErr
+			}
+			if !allowed {
+				return ErrVerifyCodeTooFrequent
+			}
+			releaseCooldown = release
+		}
+
+		if telegramidentity.IsPlaceholderEmail(normalized) {
+			return nil
+		}
 		user, err := s.userRepo.GetByEmail(normalized)
 		if err != nil {
+			if releaseCooldown != nil {
+				releaseCooldown(ctx)
+			}
 			return err
 		}
-		if user == nil {
-			return ErrNotFound
+		if user == nil || strings.ToLower(strings.TrimSpace(user.Status)) != constants.UserStatusActive {
+			return nil
 		}
+
+		var rollbackQuota func(context.Context)
+		if s.resetQuotaGuard != nil {
+			limits := resolveResetQuotaLimits(s.cfg.Email.VerifyCode)
+			perEmailExceeded, trippedWindow, rb, qErr := s.resetQuotaGuard.ReserveQuota(ctx, normalized, limits)
+			if qErr != nil {
+				if releaseCooldown != nil {
+					releaseCooldown(ctx)
+				}
+				return qErr
+			}
+			if perEmailExceeded {
+				return nil
+			}
+			if trippedWindow != "" {
+				if releaseCooldown != nil {
+					releaseCooldown(ctx)
+				}
+				if s.resetAlertNotifier != nil {
+					s.resetAlertNotifier.NotifyResetCircuitTripped(ctx, trippedWindow, limits.LimitForWindow(trippedWindow))
+				}
+				return ErrResetTemporarilyUnavailable
+			}
+			rollbackQuota = rb
+		}
+
 		if strings.TrimSpace(user.Locale) != "" {
 			locale = user.Locale
 		}
 		codeUserID = &user.ID
+
+		if err := s.sendVerifyCode(ctx, normalized, purpose, locale, codeUserID); err != nil {
+			if rollbackQuota != nil {
+				rollbackQuota(ctx)
+			}
+			if releaseCooldown != nil && !errors.Is(err, ErrVerifyCodeTooFrequent) {
+				releaseCooldown(ctx)
+			}
+			return err
+		}
+		return nil
 	}
 
 	return s.sendVerifyCode(ctx, normalized, purpose, locale, codeUserID)
@@ -686,6 +765,31 @@ func resolveCodeLength(cfg config.VerifyCodeConfig) int {
 		return 6
 	}
 	return cfg.Length
+}
+
+func resolveResetQuotaLimits(cfg config.VerifyCodeConfig) ResetQuotaLimits {
+	perEmail := cfg.ResetPerEmailDailyLimit
+	if perEmail <= 0 {
+		perEmail = 3
+	}
+	g10m := cfg.ResetGlobal10MinLimit
+	if g10m <= 0 {
+		g10m = 8
+	}
+	g1h := cfg.ResetGlobalHourlyLimit
+	if g1h <= 0 {
+		g1h = 20
+	}
+	g24h := cfg.ResetGlobalDailyLimit
+	if g24h <= 0 {
+		g24h = 50
+	}
+	return ResetQuotaLimits{
+		PerEmailDaily: perEmail,
+		Global10Min:   g10m,
+		GlobalHourly:  g1h,
+		GlobalDaily:   g24h,
+	}
 }
 
 func randomNumericCode(length int) (string, error) {

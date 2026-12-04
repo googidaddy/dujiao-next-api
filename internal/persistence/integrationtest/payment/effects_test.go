@@ -145,7 +145,7 @@ func (affiliateSettings) GetAffiliateSetting() (si.AffiliateSetting, error) {
 }
 func TestPaymentAffiliateEffectCommitsWithAcknowledgment(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "merchant.db"))
-	must(t, db.AutoMigrate(&ad.Profile{}, &ad.Commission{}, &ad.WithdrawRequest{}))
+	must(t, db.AutoMigrate(&ad.Profile{}, &ad.Commission{}, &ad.WithdrawRequest{}, &cd.ProductSKU{}))
 	p, _ := seed(t, db, 1, 1)
 	svc, _, repo := services(db, &verifier{})
 	ref := ud.User{Email: "affiliate@example.com", PasswordHash: "test", Status: "active"}
@@ -153,7 +153,7 @@ func TestPaymentAffiliateEffectCommitsWithAcknowledgment(t *testing.T) {
 	profile := ad.Profile{UserID: ref.ID, AffiliateCode: "testcode", Status: constants.AffiliateProfileStatusActive}
 	must(t, db.Create(&profile).Error)
 	must(t, db.Model(&od.Order{}).Where("id = ?", 1).Update("affiliate_profile_id", profile.ID).Error)
-	product := cd.Product{ID: 1, TitleJSON: jsonmap.JSON{"en": "test"}, Slug: "test", IsAffiliateEnabled: true}
+	product := cd.Product{ID: 1, TitleJSON: jsonmap.JSON{"en": "test"}, Slug: "test"}
 	must(t, db.Create(&product).Error)
 	var authorizedOrder od.Order
 	must(t, db.Preload("Items").First(&authorizedOrder, 1).Error)
@@ -163,7 +163,7 @@ func TestPaymentAffiliateEffectCommitsWithAcknowledgment(t *testing.T) {
 	evidence(t, db, p, "1", "hash")
 	must(t, svc.Run(context.Background()))
 	orders := os.New(db, "test-guest-key")
-	affiliate := aa.NewService(as.New(db), us.New(db), orders, cp.NewProductStore(db), affiliateSettings{})
+	affiliate := aa.NewService(as.New(db), us.New(db), orders, cp.NewProductStore(db), cp.NewSKUStore(db), affiliateSettings{})
 	application := app.NewPaymentService(app.PaymentServiceOptions{OrderStore: orders, PaymentStore: repo, AffiliateService: affiliate})
 	must(t, db.Model(&pd.PaymentEffect{}).Where("kind <> ?", "affiliate").Update("state", "done").Error)
 	rows, err := repo.LeasePaymentEffects(context.Background(), time.Now())

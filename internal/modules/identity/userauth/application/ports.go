@@ -58,3 +58,39 @@ type GoogleRedirectHandoff struct {
 	Identity  googleauthapp.VerifiedIdentity
 	CreatedAt time.Time
 }
+
+// ResetQuotaLimits defines per-email and global circuit-breaker thresholds
+// protecting outbound SMTP capacity during password-reset requests.
+type ResetQuotaLimits struct {
+	PerEmailDaily int
+	Global10Min   int
+	GlobalHourly  int
+	GlobalDaily   int
+}
+
+func (l ResetQuotaLimits) LimitForWindow(window string) int {
+	switch window {
+	case "10m":
+		return l.Global10Min
+	case "1h":
+		return l.GlobalHourly
+	case "24h":
+		return l.GlobalDaily
+	default:
+		return 0
+	}
+}
+
+// ResetSendQuotaGuard coordinates short-lived per-email locks, uniform cooldowns,
+// per-email daily quotas, and global circuit breakers for password-reset emails.
+type ResetSendQuotaGuard interface {
+	AcquireShortLock(ctx context.Context, normalizedEmail string) (unlock func(), err error)
+	ReserveCooldown(ctx context.Context, normalizedEmail string, ttl time.Duration) (allowed bool, release func(context.Context), err error)
+	ReserveQuota(ctx context.Context, normalizedEmail string, limits ResetQuotaLimits) (perEmailExceeded bool, globalTrippedWindow string, rollback func(context.Context), err error)
+}
+
+// ResetAlertNotifier delivers deduplicated operator notifications when the
+// global password-reset circuit breaker trips.
+type ResetAlertNotifier interface {
+	NotifyResetCircuitTripped(ctx context.Context, window string, limit int)
+}

@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	ErrInvalidVerifyPurpose  = errors.New("invalid verify purpose")
-	ErrEmailExists           = errors.New("email exists")
-	ErrEmailDomainNotAllowed = errors.New("email domain not allowed")
+	ErrInvalidVerifyPurpose        = errors.New("invalid verify purpose")
+	ErrEmailExists                 = errors.New("email exists")
+	ErrEmailDomainNotAllowed       = errors.New("email domain not allowed")
+	ErrResetTemporarilyUnavailable = errors.New("password reset temporarily unavailable")
 )
 
 // CaptchaVerifier 是发送验证码所需的验证码端口。
@@ -118,6 +119,8 @@ func (h *UserVerifyHandler) SendUserVerifyCode(c *gin.Context) {
 			ginutil.RespondError(c, response.CodeBadRequest, "error.email_invalid", nil)
 		case errors.Is(err, ErrInvalidVerifyPurpose):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.verify_purpose_invalid", nil)
+		case errors.Is(err, ErrTelegramAuthDisabled):
+			ginutil.RespondError(c, response.CodeForbidden, "error.telegram_auth_disabled", nil)
 		case errors.Is(err, ErrEmailExists):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.email_exists", nil)
 		case errors.Is(err, ErrEmailDomainNotAllowed):
@@ -126,6 +129,8 @@ func (h *UserVerifyHandler) SendUserVerifyCode(c *gin.Context) {
 			ginutil.RespondError(c, response.CodeNotFound, "error.user_not_found", nil)
 		case errors.Is(err, ErrVerifyCodeTooFrequent):
 			ginutil.RespondError(c, response.CodeTooManyRequests, "error.verify_code_too_frequent", nil)
+		case errors.Is(err, ErrResetTemporarilyUnavailable):
+			ginutil.RespondError(c, response.CodeServiceUnavailable, "error.reset_service_busy", nil)
 		case errors.Is(err, ErrEmailRecipientRejected):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.email_recipient_not_found", nil)
 		case errors.Is(err, ErrEmailServiceDisabled),

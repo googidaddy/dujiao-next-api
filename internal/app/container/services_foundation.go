@@ -114,6 +114,22 @@ func (c *Container) initIdentityAndCatalogServices() {
 	c.UserAuthService = userauthapp.NewService(c.Config, c.UserStore, c.ExternalIdentityStore, c.EmailVerificationStore, c.SettingService, c.EmailSender, c.TelegramAuthService)
 	c.UserAuthService.SetGoogleAuthService(c.GoogleAuthService)
 	c.UserAuthService.SetGoogleRedirectStore(userauthcachestore.NewGoogleRedirectStore())
+	c.UserAuthService.SetResetSendQuotaGuard(userauthcachestore.NewResetSendGuard(c.Config.Redis.Prefix))
+	if alertsCfg := c.Config.PaymentSecurityAlerts; alertsCfg.Enabled {
+		siteLabel := c.Config.Email.FromName
+		for _, origin := range c.Config.CORS.AllowedOrigins {
+			if origin != "" && origin != "*" {
+				siteLabel = origin
+				break
+			}
+		}
+		if siteLabel == "" {
+			siteLabel = c.Config.App.TOTPIssuer
+		}
+		if notifier := userauthcachestore.NewResetTelegramAlertNotifier(siteLabel, alertsCfg.BotToken, alertsCfg.ChatID); notifier != nil {
+			c.UserAuthService.SetResetAlertNotifier(notifier)
+		}
+	}
 	c.UserAuthService.SetAuthUnitOfWork(userauthgormstore.New(gormdb.DB))
 	c.UserAuthService.SetEmailBrandResolver(c.EmailBrandResolver)
 	c.InviteCodeService = invitecodeapp.NewService(invitecodestore.New(gormdb.DB))
@@ -125,7 +141,7 @@ func (c *Container) initIdentityAndCatalogServices() {
 		MaxWidth:          c.Config.Upload.MaxWidth,
 		MaxHeight:         c.Config.Upload.MaxHeight,
 	}, uploadlocal.New("uploads"))
-	c.AffiliateService = affiliateapp.NewService(c.AffiliateRepo, c.UserStore, c.OrderStore, c.ProductRepo, c.SettingService)
+	c.AffiliateService = affiliateapp.NewService(c.AffiliateRepo, c.UserStore, c.OrderStore, c.ProductRepo, c.ProductSKURepo, c.SettingService)
 	productServices := catalogproductbootstrap.New(catalogproductbootstrap.Dependencies{
 		Products:          c.ProductRepo,
 		SKUs:              c.ProductSKURepo,

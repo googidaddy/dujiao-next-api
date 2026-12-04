@@ -621,6 +621,7 @@ func mapUserAuthTransportError(err error) error {
 		{userauthapp.ErrVerifyCodeInvalid, userauthtransport.ErrVerifyCodeInvalid},
 		{userauthapp.ErrVerifyCodeExpired, userauthtransport.ErrVerifyCodeExpired},
 		{userauthapp.ErrVerifyCodeTooFrequent, userauthtransport.ErrVerifyCodeTooFrequent},
+		{userauthapp.ErrResetTemporarilyUnavailable, userauthtransport.ErrResetTemporarilyUnavailable},
 		{userauthapp.ErrVerifyCodeAttemptsExceeded, userauthtransport.ErrVerifyCodeAttemptsExceeded},
 		{notificationcontract.ErrEmailServiceDisabled, userauthtransport.ErrEmailServiceDisabled},
 		{userauthapp.ErrEmailServiceNotConfigured, userauthtransport.ErrEmailServiceNotConfigured},

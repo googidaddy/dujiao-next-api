@@ -164,10 +164,14 @@ type EmailConfig struct {
 
 // VerifyCodeConfig 邮箱验证码配置
 type VerifyCodeConfig struct {
-	ExpireMinutes       int `mapstructure:"expire_minutes"`
-	SendIntervalSeconds int `mapstructure:"send_interval_seconds"`
-	MaxAttempts         int `mapstructure:"max_attempts"`
-	Length              int `mapstructure:"length"`
+	ExpireMinutes           int `mapstructure:"expire_minutes"`
+	SendIntervalSeconds     int `mapstructure:"send_interval_seconds"`
+	MaxAttempts             int `mapstructure:"max_attempts"`
+	Length                  int `mapstructure:"length"`
+	ResetPerEmailDailyLimit int `mapstructure:"reset_per_email_daily_limit"`
+	ResetGlobal10MinLimit   int `mapstructure:"reset_global_10m_limit"`
+	ResetGlobalHourlyLimit  int `mapstructure:"reset_global_hourly_limit"`
+	ResetGlobalDailyLimit   int `mapstructure:"reset_global_daily_limit"`
 }
 
 // CaptchaConfig 验证码配置
@@ -255,8 +259,15 @@ func DefaultCORSAllowedHeaders() []string {
 
 // SecurityConfig 安全配置
 type SecurityConfig struct {
-	LoginRateLimit LoginRateLimitConfig `mapstructure:"login_rate_limit"`
-	PasswordPolicy PasswordPolicyConfig `mapstructure:"password_policy"`
+	LoginRateLimit    LoginRateLimitConfig    `mapstructure:"login_rate_limit"`
+	AdminAPIRateLimit AdminAPIRateLimitConfig `mapstructure:"admin_api_rate_limit"`
+	PasswordPolicy    PasswordPolicyConfig    `mapstructure:"password_policy"`
+}
+
+// AdminAPIRateLimitConfig limits machine requests by source IP and verified token.
+type AdminAPIRateLimitConfig struct {
+	WindowSeconds int `mapstructure:"window_seconds"`
+	MaxRequests   int `mapstructure:"max_requests"`
 }
 
 // LoginRateLimitConfig 登录限流配置
@@ -387,6 +398,8 @@ func Load() *Config {
 	viper.SetDefault("security.login_rate_limit.window_seconds", 300)
 	viper.SetDefault("security.login_rate_limit.max_attempts", 5)
 	viper.SetDefault("security.login_rate_limit.block_seconds", 900)
+	viper.SetDefault("security.admin_api_rate_limit.window_seconds", 60)
+	viper.SetDefault("security.admin_api_rate_limit.max_requests", 120)
 	viper.SetDefault("security.password_policy.min_length", 8)
 	viper.SetDefault("security.password_policy.require_upper", true)
 	viper.SetDefault("security.password_policy.require_lower", true)

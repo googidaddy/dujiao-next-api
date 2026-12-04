@@ -28,8 +28,9 @@ func (s *Service) ResetPassword(email, code, newPassword string) error {
 	if err != nil {
 		return err
 	}
-	if user == nil {
-		return ErrNotFound
+	// 对不存在或非活跃账号统一返回验证码错误，防止通过提交重置接口枚举注册邮箱。
+	if user == nil || strings.ToLower(strings.TrimSpace(user.Status)) != constants.UserStatusActive {
+		return ErrVerifyCodeInvalid
 	}
 
 	if _, err := s.verifyCode(normalized, constants.VerifyPurposeReset, code); err != nil {

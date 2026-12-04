@@ -1,24 +1,34 @@
 <template>
-  <div class="relative flex min-h-screen items-center justify-center bg-background text-foreground theme-auth-page px-4 py-16 sm:px-6">
+  <div class="relative flex min-h-screen items-center justify-center bg-background text-foreground px-4 py-16 sm:px-6">
     <div class="relative z-10 w-full max-w-lg">
-      <div class="mb-4 flex items-center justify-between px-1">
-        <Button as-child variant="ghost" size="sm" class="rounded-full gap-1 text-muted-foreground">
-          <router-link to="/">
-            <ArrowLeft class="h-4 w-4" />
-            {{ t('auth.login.backHome') }}
-          </router-link>
-        </Button>
-        <Badge variant="neutral" size="sm" class="rounded-full">
-          {{ t('auth.forgot.title') }}
-        </Badge>
+      <div class="mb-4">
+        <router-link to="/" class="theme-pill-link pl-2.5 pr-3.5">
+          <ChevronLeft class="h-3.5 w-3.5" aria-hidden="true" />{{ t('auth.login.backHome') }}
+        </router-link>
       </div>
 
-      <Card class="rounded-3xl p-7 shadow-lg backdrop-blur-sm sm:p-9">
-        <div class="mb-8 text-center">
-          <p class="text-xs font-semibold uppercase tracking-[0.22em] text-primary">{{ brandSiteName }}</p>
-          <h1 class="mt-3 text-3xl font-black text-foreground">{{ t('auth.forgot.title') }}</h1>
+      <div class="theme-float rounded-[22px] bg-card p-6 sm:rounded-[28px] sm:p-9">
+        <div class="mb-7">
+          <p class="text-[13px] font-semibold text-muted-foreground">{{ brandSiteName }}</p>
+          <h1 class="mt-2 text-[28px] font-bold leading-tight tracking-tight">{{ t('auth.forgot.title') }}</h1>
           <p class="mt-2 text-sm text-muted-foreground">{{ t('auth.forgot.subtitle') }}</p>
         </div>
+
+        <router-link
+          :to="tutorialLink"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="mb-6 flex items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3 text-xs transition-colors hover:border-primary/50 hover:bg-primary/10"
+        >
+          <span class="flex items-center gap-2 text-muted-foreground">
+            <BookOpen class="h-4 w-4 shrink-0 text-primary" />
+            <span>{{ t('auth.common.tutorialPrompt') }}</span>
+          </span>
+          <span class="inline-flex shrink-0 items-center gap-1 font-semibold text-primary">
+            {{ t('auth.common.tutorialAction') }}
+            <ArrowUpRight class="h-3.5 w-3.5" />
+          </span>
+        </router-link>
 
         <Alert v-if="!emailVerificationEnabled" variant="destructive" class="text-center">
           <AlertDescription class="block">
@@ -31,7 +41,7 @@
 
         <form v-else class="space-y-6" @submit.prevent="handleReset">
           <div>
-            <label class="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+            <label class="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-muted-foreground">
               <Mail class="h-3.5 w-3.5 opacity-60" />
               {{ t('auth.forgot.emailLabel') }}
             </label>
@@ -40,12 +50,17 @@
               type="email"
               required
               class="h-11"
+              :class="{ 'ring-2 ring-destructive/50': formValidation.hasError('email') }"
               :placeholder="t('auth.forgot.emailPlaceholder')"
+              @blur="touchForgotEmail"
             />
+            <p v-if="formValidation.hasError('email')" class="mt-1.5 text-xs text-destructive">
+              {{ formValidation.getError('email') }}
+            </p>
           </div>
 
           <div v-if="sendCodeCaptchaEnabled">
-            <label class="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+            <label class="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-muted-foreground">
               <ShieldCheck class="h-3.5 w-3.5 opacity-60" />
               {{ t('auth.common.captchaLabel') }}
             </label>
@@ -65,7 +80,7 @@
           </div>
 
           <div>
-            <label class="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+            <label class="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-muted-foreground">
               <ShieldCheck class="h-3.5 w-3.5 opacity-60" />
               {{ t('auth.forgot.codeLabel') }}
             </label>
@@ -87,37 +102,63 @@
                 {{ countdown > 0 ? t('auth.common.countdown', { seconds: countdown }) : t('auth.common.sendCode') }}
               </Button>
             </div>
+            <p class="mt-2 text-xs text-muted-foreground">
+              {{ t('auth.register.codeSpamHint') }}
+            </p>
           </div>
 
           <div>
-            <label class="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+            <label class="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-muted-foreground">
               <KeyRound class="h-3.5 w-3.5 opacity-60" />
               {{ t('auth.forgot.newPasswordLabel') }}
             </label>
-            <Input
-              v-model="newPassword"
-              type="password"
-              required
-              class="h-11"
-              :placeholder="t('auth.forgot.newPasswordPlaceholder')"
-            />
+            <div class="relative">
+              <Input
+                v-model="newPassword"
+                :type="showNewPassword ? 'text' : 'password'"
+                required
+                class="h-11 pr-10"
+                :class="{ 'ring-2 ring-destructive/50': formValidation.hasError('newPassword') }"
+                :placeholder="t('auth.forgot.newPasswordPlaceholder')"
+                @blur="formValidation.touchField('newPassword', newPassword)"
+              />
+              <button
+                type="button"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                :aria-label="showNewPassword ? t('auth.common.hidePassword') : t('auth.common.showPassword')"
+                @click="showNewPassword = !showNewPassword"
+              >
+                <EyeOff v-if="showNewPassword" class="h-4 w-4" aria-hidden="true" />
+                <Eye v-else class="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <p v-if="formValidation.hasError('newPassword')" class="mt-1.5 text-xs text-destructive">
+              {{ formValidation.getError('newPassword') }}
+            </p>
+            <p v-else class="mt-1.5 text-xs text-muted-foreground">
+              {{ t('auth.register.passwordHint') }}
+            </p>
           </div>
+
+          <Alert v-if="codeSentNotice" class="text-center border-success/40 text-success">
+            <AlertDescription>{{ codeSentNotice }}</AlertDescription>
+          </Alert>
 
           <Alert v-if="error" variant="destructive" class="text-center">
             <AlertDescription>{{ error }}</AlertDescription>
           </Alert>
 
-          <Button type="submit" :disabled="userAuthStore.loading" class="h-11 w-full font-bold">
+          <Button type="submit" :disabled="userAuthStore.loading" class="h-12 w-full rounded-full bg-foreground font-semibold text-background hover:bg-foreground/85">
             <RotateCw v-if="!userAuthStore.loading" class="h-4 w-4" />
             {{ userAuthStore.loading ? t('auth.forgot.submitting') : t('auth.forgot.submit') }}
           </Button>
         </form>
-      </Card>
+      </div>
 
       <div class="mt-4 text-center">
         <router-link
           to="/auth/login"
-          class="text-muted-foreground transition-colors hover:text-foreground text-sm"
+          class="text-sm font-medium text-foreground underline-offset-4 hover:underline"
         >
           {{ t('auth.forgot.backLogin') }}
         </router-link>
@@ -130,19 +171,18 @@
 import { useI18n } from 'vue-i18n'
 import ImageCaptcha from '../../components/captcha/ImageCaptcha.vue'
 import TurnstileCaptcha from '../../components/captcha/TurnstileCaptcha.vue'
-import { ArrowLeft, Mail, ShieldCheck, KeyRound, RotateCw } from 'lucide-vue-next'
+import { ArrowUpRight, BookOpen, ChevronLeft, Eye, EyeOff, KeyRound, Mail, RotateCw, ShieldCheck } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { useForgot } from '../../composables/useForgot'
 
 const { t } = useI18n()
 
 const {
-  userAuthStore, brandSiteName, emailVerificationEnabled,
-  email, code, newPassword, error, sending, countdown,
+  userAuthStore, brandSiteName, emailVerificationEnabled, tutorialLink,
+  email, code, newPassword, showNewPassword, error, codeSentNotice, sending, countdown,
+  formValidation, touchForgotEmail,
   captchaPayload, turnstileToken, imageCaptchaRef, turnstileRef,
   captchaProvider, sendCodeCaptchaEnabled, turnstileSiteKey,
   handleCaptchaConfigStale, handleSendCode, handleReset,

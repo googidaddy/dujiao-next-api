@@ -123,7 +123,12 @@ func registerStorefrontRoutes(
 		userauthtransport.RegisterUserTelegramOIDCAuthRoutes(auth, userTelegramOIDCHandler, middleware.RateLimitMiddleware(redisClient, loginRule, middleware.KeyByIP))
 		userauthtransport.RegisterUserGoogleAuthRoutes(auth, userGoogleHandler, middleware.RateLimitMiddleware(redisClient, loginRule, middleware.KeyByIP))
 		userauthtransport.RegisterUserInviteAuthRoutes(auth, userInviteHandler, middleware.RateLimitMiddleware(redisClient, loginRule, middleware.KeyByIP))
-		userauthtransport.RegisterUserPasswordAuthRoutes(auth, userPasswordHandler, authRateLimit)
+		passwordAuth := auth.Group("", authRateLimit)
+		userauthtransport.RegisterUserPasswordAuthRoutes(
+			passwordAuth,
+			userPasswordHandler,
+			middleware.RateLimitMiddleware(redisClient, loginRule, middleware.KeyByIPAndJSONField("email")),
+		)
 	}
 
 	// 用户接口（需鉴权）

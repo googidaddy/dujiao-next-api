@@ -7,10 +7,11 @@ import { useAppStore } from '../stores/app'
 import type { CaptchaPayload } from '../api'
 import ImageCaptcha from '../components/captcha/ImageCaptcha.vue'
 import TurnstileCaptcha from '../components/captcha/TurnstileCaptcha.vue'
+import { useFormValidation } from './useFormValidation'
+import { AUTH_TUTORIAL_PATH, checkRegistrationPassword } from '../utils/registrationInput'
 
 /**
- * 找回密码页共享逻辑（classic + vault 双模板共用）。
- * 完整保留原 views/auth/Forgot.vue 的行为，仅抽离为 composable。
+ * 找回密码页共享逻辑（classic + vault + atelier 三模板共用）。
  */
 export function useForgot() {
   const router = useRouter()
@@ -24,11 +25,14 @@ export function useForgot() {
   })
 
   const emailVerificationEnabled = computed(() => appStore.config?.email_verification_enabled !== false)
+  const tutorialLink = AUTH_TUTORIAL_PATH
 
   const email = ref('')
   const code = ref('')
   const newPassword = ref('')
+  const showNewPassword = ref(false)
   const error = ref('')
+  const codeSentNotice = ref('')
   const sending = ref(false)
   const countdown = ref(0)
   const captchaPayload = ref<CaptchaPayload>({})
@@ -36,6 +40,17 @@ export function useForgot() {
   const imageCaptchaRef = ref<InstanceType<typeof ImageCaptcha> | null>(null)
   const turnstileRef = ref<InstanceType<typeof TurnstileCaptcha> | null>(null)
   let timer: number | undefined
+
+  const formValidation = useFormValidation(['email', 'newPassword'])
+  formValidation.addRule('email', formValidation.requiredRule())
+  formValidation.addRule('email', formValidation.emailRule())
+  formValidation.addRule('newPassword', formValidation.requiredRule())
+  formValidation.addRule('newPassword', (value: string) => {
+    const issue = checkRegistrationPassword(value)
+    if (issue === 'too_short') return t('formValidation.passwordTooShort', { min: 8 })
+    if (issue === 'missing_complexity') return t('auth.register.passwordHint')
+    return null
+  })
 
   const captchaConfig = computed(() => appStore.config?.captcha || null)
   const captchaProvider = computed(() => String(captchaConfig.value?.provider || 'none'))
@@ -75,10 +90,22 @@ export function useForgot() {
     turnstileToken.value = ''
   }
 
+  const touchForgotEmail = () => {
+    email.value = email.value.trim()
+    formValidation.touchField('email', email.value)
+  }
+
   const performSendCode = async () => {
     error.value = ''
+    codeSentNotice.value = ''
+    email.value = email.value.trim()
     if (!email.value) {
       error.value = t('auth.forgot.errors.emailRequired')
+      return
+    }
+    formValidation.touchField('email', email.value)
+    if (formValidation.hasError('email')) {
+      error.value = formValidation.getError('email')
       return
     }
     if (countdown.value > 0) return
@@ -103,6 +130,7 @@ export function useForgot() {
         purpose: 'reset',
         captcha_payload: getCaptchaPayload(),
       })
+      codeSentNotice.value = t('auth.forgot.codeSentNotice')
       startCountdown()
     } catch (err: any) {
       error.value = err.message || t('auth.forgot.errors.sendCodeFailed')
@@ -120,7 +148,17 @@ export function useForgot() {
 
   const performReset = async () => {
     error.value = ''
+    email.value = email.value.trim()
+    code.value = code.value.trim()
     if (!email.value || !code.value || !newPassword.value) return
+    const valid = formValidation.validateAll({
+      email: email.value,
+      newPassword: newPassword.value,
+    })
+    if (!valid) {
+      error.value = formValidation.getError('newPassword') || formValidation.getError('email')
+      return
+    }
     try {
       await userAuthStore.forgotPassword({
         email: email.value,
@@ -144,12 +182,17 @@ export function useForgot() {
     userAuthStore,
     brandSiteName,
     emailVerificationEnabled,
+    tutorialLink,
     email,
     code,
     newPassword,
+    showNewPassword,
     error,
+    codeSentNotice,
     sending,
     countdown,
+    formValidation,
+    touchForgotEmail,
     captchaPayload,
     turnstileToken,
     imageCaptchaRef,
