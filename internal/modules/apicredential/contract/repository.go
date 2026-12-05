@@ -36,7 +36,8 @@ type ApplicantEligibility struct {
 	ApiDocURL      string `json:"api_doc_url,omitempty"`
 }
 
-// PolicyProvider 在不耦合 user/settings 存储实现的前提下，计算申请门槛与接入文档外链。
+// PolicyProvider 在不耦合 user/settings 存储实现的前提下，计算申请门槛、解析目标用户与接入文档外链。
 type PolicyProvider interface {
 	EvaluateApplicant(userID uint, hasApprovedCredential bool) (ApplicantEligibility, error)
+	ResolveTargetUser(userID uint, email string) (uint, error)
 }

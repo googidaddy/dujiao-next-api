@@ -111,7 +111,7 @@ const decisionBadgeClass = (code: string) => {
 }
 
 const supplyPoolLink = () => adminUrl('/supply-pool')
-const apiCredentialsLink = () => adminUrl('/api-credentials')
+const apiCredentialsLink = () => adminUrl('/agent-pricing?tab=agents')
 
 const refundSubmitting = ref(false)
 const refundError = ref('')

@@ -102,8 +102,8 @@
             </Button>
           </div>
 
-          <!-- Pending review -->
-          <div v-else-if="credential.status === 'pending_review'" class="rounded-xl border border-dashed p-5">
+          <!-- Legacy Pending review (if reached threshold, allow immediate self-activation) -->
+          <div v-else-if="credential.status === 'pending_review'" class="rounded-xl border border-dashed p-5 space-y-4">
             <div class="flex items-start gap-3">
               <div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-warning/15 text-warning">
                 <AlertTriangle class="h-4 w-4" />
@@ -113,6 +113,15 @@
                 <p class="mt-1 text-sm text-muted-foreground">{{ t('personalCenter.apiPanel.pendingDesc') }}</p>
               </div>
             </div>
+            <Button
+              v-if="eligibilityState.canApply"
+              type="button"
+              :disabled="submitting"
+              class="font-bold"
+              @click="handleApply"
+            >
+              {{ submitting ? t('personalCenter.apiPanel.applying') : t('personalCenter.apiPanel.apply') }}
+            </Button>
           </div>
 
           <!-- Rejected -->
@@ -440,7 +449,15 @@ const handleApply = async () => {
   submitting.value = true
   panelAlert.value = null
   try {
-    await apiCredentialAPI.apply()
+    const res = await apiCredentialAPI.apply()
+    const applied = res.data?.data
+    if (applied?.api_secret) {
+      newSecret.value = applied.api_secret
+    }
+    if (applied?.id && applied?.api_secret) {
+      localStorage.setItem(secretViewedKey, String(applied.id))
+      hasViewedSecret.value = true
+    }
     panelAlert.value = {
       level: 'success',
       message: t('personalCenter.apiPanel.applySuccess'),

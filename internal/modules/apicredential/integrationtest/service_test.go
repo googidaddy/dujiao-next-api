@@ -33,7 +33,7 @@ func setupApiCredentialServiceTest(t *testing.T) (*apicredentialapp.Service, api
 	return apicredentialapp.NewService(repo), repo, db
 }
 
-func TestApiCredentialServiceApplyCreatesPendingRecordWhenMissing(t *testing.T) {
+func TestApiCredentialServiceApplyAutoApprovesWhenEligible(t *testing.T) {
 	svc, repo, _ := setupApiCredentialServiceTest(t)
 
 	cred, err := svc.Apply(1001)
@@ -43,23 +43,26 @@ func TestApiCredentialServiceApplyCreatesPendingRecordWhenMissing(t *testing.T) 
 	if cred == nil {
 		t.Fatal("expected credential, got nil")
 	}
-	if cred.Status != constants.ApiCredentialStatusPendingReview {
-		t.Fatalf("expected status %s, got %s", constants.ApiCredentialStatusPendingReview, cred.Status)
+	if cred.Status != constants.ApiCredentialStatusApproved || !cred.IsActive {
+		t.Fatalf("expected auto-approved active credential, got status=%s active=%v", cred.Status, cred.IsActive)
+	}
+	if cred.ApiKey == "" || cred.ApiSecret == "" {
+		t.Fatalf("expected generated api_key and api_secret, got key=%q secretLen=%d", cred.ApiKey, len(cred.ApiSecret))
+	}
+	if cred.ApprovedAt == nil {
+		t.Fatal("expected approved_at timestamp set")
 	}
 	if cred.UserID != 1001 {
 		t.Fatalf("expected user id 1001, got %d", cred.UserID)
 	}
 
 	stored, err := repo.GetByUserID(1001)
-	if err != nil {
-		t.Fatalf("get by user id failed: %v", err)
-	}
-	if stored == nil {
-		t.Fatal("expected stored credential, got nil")
+	if err != nil || stored == nil {
+		t.Fatalf("get by user id failed: stored=%v err=%v", stored, err)
 	}
 }
 
-func TestApiCredentialServiceApplyRestoresDeletedCredential(t *testing.T) {
+func TestApiCredentialServiceApplyRestoresDeletedAndAutoApproves(t *testing.T) {
 	svc, repo, _ := setupApiCredentialServiceTest(t)
 	now := time.Now()
 
@@ -72,6 +75,7 @@ func TestApiCredentialServiceApplyRestoresDeletedCredential(t *testing.T) {
 		ApprovedAt:   &now,
 		LastUsedAt:   &now,
 		IsActive:     true,
+		IPWhitelist:  []string{"198.51.100.1"},
 	}
 	if err := repo.Create(cred); err != nil {
 		t.Fatalf("create credential failed: %v", err)
@@ -87,99 +91,52 @@ func TestApiCredentialServiceApplyRestoresDeletedCredential(t *testing.T) {
 	if reapplied.ID != cred.ID {
 		t.Fatalf("expected to reuse credential id %d, got %d", cred.ID, reapplied.ID)
 	}
-	if reapplied.Status != constants.ApiCredentialStatusPendingReview {
-		t.Fatalf("expected status %s, got %s", constants.ApiCredentialStatusPendingReview, reapplied.Status)
+	if reapplied.Status != constants.ApiCredentialStatusApproved || !reapplied.IsActive {
+		t.Fatalf("expected status approved and active, got %s / %v", reapplied.Status, reapplied.IsActive)
 	}
 	if reapplied.ApiKey == "" || reapplied.ApiKey == "legacy-key" {
 		t.Fatalf("expected new api key, got %q", reapplied.ApiKey)
 	}
-	if reapplied.ApiSecret != "" {
-		t.Fatalf("expected api secret to be cleared, got %q", reapplied.ApiSecret)
+	if reapplied.ApiSecret == "" || reapplied.ApiSecret == "legacy-secret" {
+		t.Fatal("expected fresh api secret generated")
 	}
-	if reapplied.RejectReason != "" {
-		t.Fatalf("expected reject reason cleared, got %q", reapplied.RejectReason)
+	if reapplied.RejectReason != "" || reapplied.LastUsedAt != nil {
+		t.Fatal("expected reject_reason and last_used_at cleared")
 	}
-	if reapplied.ApprovedAt != nil || reapplied.LastUsedAt != nil {
-		t.Fatal("expected approved_at and last_used_at cleared")
-	}
-	if reapplied.IsActive {
-		t.Fatal("expected inactive credential after reapply")
+	if len(reapplied.IPWhitelist) != 0 {
+		t.Fatalf("expected ip_whitelist reset on restore, got %v", reapplied.IPWhitelist)
 	}
 	if reapplied.DeletedAt != nil {
-		t.Fatal("expected deleted_at to be cleared")
-	}
-
-	stored, err := repo.GetByUserID(1002)
-	if err != nil {
-		t.Fatalf("get by user id failed: %v", err)
-	}
-	if stored == nil {
-		t.Fatal("expected restored credential to be queryable")
-	}
-	if stored.ID != cred.ID {
-		t.Fatalf("expected stored credential id %d, got %d", cred.ID, stored.ID)
+		t.Fatal("expected deleted_at cleared")
 	}
 }
 
-func TestApiCredentialServiceApplyResetsRejectedCredential(t *testing.T) {
-	svc, repo, _ := setupApiCredentialServiceTest(t)
-	now := time.Now()
+func TestApiCredentialServiceApplyUpgradesPendingAndRejected(t *testing.T) {
+	for _, st := range []string{constants.ApiCredentialStatusPendingReview, constants.ApiCredentialStatusRejected} {
+		t.Run(st, func(t *testing.T) {
+			svc, repo, _ := setupApiCredentialServiceTest(t)
+			cred := &apicredentialdomain.ApiCredential{
+				UserID:       1003,
+				ApiKey:       "old-key",
+				Status:       st,
+				RejectReason: "legacy",
+				IsActive:     false,
+			}
+			if err := repo.Create(cred); err != nil {
+				t.Fatalf("create credential failed: %v", err)
+			}
 
-	cred := &apicredentialdomain.ApiCredential{
-		UserID:       1003,
-		ApiKey:       "old-key",
-		ApiSecret:    "old-secret",
-		Status:       constants.ApiCredentialStatusRejected,
-		RejectReason: "missing docs",
-		ApprovedAt:   &now,
-		LastUsedAt:   &now,
-		IsActive:     true,
-	}
-	if err := repo.Create(cred); err != nil {
-		t.Fatalf("create rejected credential failed: %v", err)
-	}
-
-	reapplied, err := svc.Apply(1003)
-	if err != nil {
-		t.Fatalf("reapply failed: %v", err)
-	}
-	if reapplied.ID != cred.ID {
-		t.Fatalf("expected to reuse credential id %d, got %d", cred.ID, reapplied.ID)
-	}
-	if reapplied.Status != constants.ApiCredentialStatusPendingReview {
-		t.Fatalf("expected status %s, got %s", constants.ApiCredentialStatusPendingReview, reapplied.Status)
-	}
-	if reapplied.ApiKey == "" || reapplied.ApiKey == "old-key" {
-		t.Fatalf("expected new api key, got %q", reapplied.ApiKey)
-	}
-	if reapplied.ApiSecret != "" {
-		t.Fatalf("expected api secret cleared, got %q", reapplied.ApiSecret)
-	}
-	if reapplied.RejectReason != "" {
-		t.Fatalf("expected reject reason cleared, got %q", reapplied.RejectReason)
-	}
-	if reapplied.ApprovedAt != nil || reapplied.LastUsedAt != nil {
-		t.Fatal("expected approved_at and last_used_at cleared")
-	}
-	if reapplied.IsActive {
-		t.Fatal("expected inactive credential after reapply")
-	}
-}
-
-func TestApiCredentialServiceApplyBlocksPendingReview(t *testing.T) {
-	svc, repo, _ := setupApiCredentialServiceTest(t)
-
-	cred := &apicredentialdomain.ApiCredential{
-		UserID: 1004,
-		Status: constants.ApiCredentialStatusPendingReview,
-	}
-	if err := repo.Create(cred); err != nil {
-		t.Fatalf("create pending credential failed: %v", err)
-	}
-
-	_, err := svc.Apply(1004)
-	if !errors.Is(err, apicredentialcontract.ErrPendingExist) {
-		t.Fatalf("expected ErrPendingExist, got %v", err)
+			upgraded, err := svc.Apply(1003)
+			if err != nil {
+				t.Fatalf("apply failed: %v", err)
+			}
+			if upgraded.Status != constants.ApiCredentialStatusApproved || !upgraded.IsActive {
+				t.Fatalf("expected approved & active, got %s / %v", upgraded.Status, upgraded.IsActive)
+			}
+			if upgraded.ApiKey == "" || upgraded.ApiKey == "old-key" || upgraded.ApiSecret == "" {
+				t.Fatal("expected fresh api_key and api_secret")
+			}
+		})
 	}
 }
 
@@ -212,20 +169,56 @@ func TestApiCredentialServiceApplyBlocksApprovedAndDisabled(t *testing.T) {
 	}
 }
 
+func TestApiCredentialGrantByAdminPreservesLiveKeyOnTierChange(t *testing.T) {
+	svc, _, _ := setupApiCredentialServiceTest(t)
+	tierID := uint(2)
+
+	granted, err := svc.GrantByAdmin(3001, "", &tierID, []string{"198.51.100.42"})
+	if err != nil {
+		t.Fatalf("grant failed: %v", err)
+	}
+	if granted.Status != constants.ApiCredentialStatusApproved || !granted.IsActive {
+		t.Fatalf("expected approved active, got %+v", granted)
+	}
+	if granted.OverrideAgentTierID == nil || *granted.OverrideAgentTierID != 2 {
+		t.Fatalf("expected tier 2 locked, got %v", granted.OverrideAgentTierID)
+	}
+	origKey := granted.ApiKey
+
+	newTier := uint(3)
+	updated, err := svc.GrantByAdmin(3001, "", &newTier, nil)
+	if err != nil {
+		t.Fatalf("second grant update failed: %v", err)
+	}
+	if updated.ApiKey != origKey {
+		t.Fatalf("expected existing api_key preserved (%s), got %s", origKey, updated.ApiKey)
+	}
+	if updated.OverrideAgentTierID == nil || *updated.OverrideAgentTierID != 3 {
+		t.Fatalf("expected tier updated to 3, got %v", updated.OverrideAgentTierID)
+	}
+	if len(updated.IPWhitelist) != 1 || updated.IPWhitelist[0] != "198.51.100.42" {
+		t.Fatalf("expected existing ip_whitelist preserved when empty slice passed, got %v", updated.IPWhitelist)
+	}
+}
+
 func TestApiCredentialPublicIPWhitelistValidationAndPersistence(t *testing.T) {
 	svc, repo, _ := setupApiCredentialServiceTest(t)
 
-	pending, err := svc.Apply(2001)
-	if err != nil {
-		t.Fatalf("apply failed: %v", err)
+	pending := &apicredentialdomain.ApiCredential{
+		UserID: 2000,
+		ApiKey: "pending-key",
+		Status: constants.ApiCredentialStatusPendingReview,
 	}
-	if _, err := svc.SetIPWhitelistByUserID(2001, []string{"198.51.100.42"}); !errors.Is(err, apicredentialcontract.ErrNotApproved) {
+	if err := repo.Create(pending); err != nil {
+		t.Fatalf("create pending failed: %v", err)
+	}
+	if _, err := svc.SetIPWhitelistByUserID(2000, []string{"198.51.100.42"}); !errors.Is(err, apicredentialcontract.ErrNotApproved) {
 		t.Fatalf("expected ErrNotApproved on pending credential, got %v", err)
 	}
 
-	approved, _, err := svc.Approve(pending.ID)
+	approved, err := svc.Apply(2001)
 	if err != nil {
-		t.Fatalf("approve failed: %v", err)
+		t.Fatalf("apply failed: %v", err)
 	}
 	if len(approved.IPWhitelist) != 0 {
 		t.Fatalf("expected empty default whitelist, got %v", approved.IPWhitelist)

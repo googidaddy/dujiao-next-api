@@ -18,6 +18,8 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  UserPlus,
+  Users,
 } from 'lucide-vue-next'
 import {
   adminAPI,
@@ -26,8 +28,9 @@ import {
   type ProductAgentSKUMatrixRow,
   type SaveAgentTierPriceItemPayload,
 } from '@/api/admin'
-import type { AdminProduct, AgentTier, PooledProductBadge } from '@/api/types'
+import type { AdminApiCredential, AdminProduct, AdminUser, AgentTier, PooledProductBadge } from '@/api/types'
 import ProductSearchCombobox from '@/components/admin/ProductSearchCombobox.vue'
+import IdCell from '@/components/IdCell.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -36,7 +39,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { adminUrl } from '@/utils/adminBase'
 import { confirmAction } from '@/utils/confirm'
 import { getLocalizedText } from '@/utils/format'
 import { notifyError, notifySuccess } from '@/utils/notify'
@@ -645,8 +651,247 @@ const executeBatchExposure = async (enabled: boolean) => {
   }
 }
 
+// ==================== 5. 手动指定开通代理 & 已开通代理管控 ====================
+const activeWorkspaceTab = ref<'matrix' | 'agents'>(
+  route.query.tab === 'agents' ? 'agents' : 'matrix',
+)
+
+const agentsLoading = ref(false)
+const agents = ref<AdminApiCredential[]>([])
+const agentsFilter = ref<'approved' | '__all__'>('approved')
+const agentsSearch = ref('')
+const savingAgentTierCredId = ref<number | null>(null)
+const agentsPagination = reactive({
+  page: 1,
+  page_size: 20,
+  total: 0,
+  total_page: 1,
+})
+
+const userDetailLink = (userId: number) => adminUrl(`/users/${userId}`)
+const formatDateTime = (raw?: string) => (raw ? new Date(raw).toLocaleString() : '-')
+
+const fetchAgents = async (page = 1) => {
+  agentsLoading.value = true
+  try {
+    const params: Record<string, unknown> = {
+      page,
+      page_size: agentsPagination.page_size,
+    }
+    if (agentsFilter.value !== '__all__') {
+      params.status = agentsFilter.value
+    }
+    if (agentsSearch.value.trim()) {
+      params.search = agentsSearch.value.trim()
+    }
+    const res = await adminAPI.getApiCredentials(params)
+    agents.value = Array.isArray(res.data?.data) ? res.data.data : []
+    const pg = res.data?.pagination
+    if (pg) {
+      agentsPagination.page = pg.page
+      agentsPagination.page_size = pg.page_size
+      agentsPagination.total = pg.total
+      agentsPagination.total_page = pg.total_page
+    }
+  } catch (err) {
+    reportError(err)
+  } finally {
+    agentsLoading.value = false
+  }
+}
+
+const debouncedAgentsSearch = useDebounceFn(() => fetchAgents(1), 280)
+
+const onWorkspaceTabChange = (val: string | number) => {
+  activeWorkspaceTab.value = val === 'agents' ? 'agents' : 'matrix'
+  if (activeWorkspaceTab.value === 'agents') {
+    fetchAgents(agentsPagination.page)
+  }
+}
+
+const handleChangeCredAgentTier = async (cred: AdminApiCredential, val: unknown) => {
+  const str = String(val || '__auto__')
+  const overrideId = str === '__auto__' ? null : Number(str)
+  savingAgentTierCredId.value = cred.id
+  try {
+    await adminAPI.updateApiCredentialAgentTier(cred.id, {
+      override_agent_tier_id: overrideId && overrideId > 0 ? overrideId : null,
+    })
+    cred.override_agent_tier_id = overrideId && overrideId > 0 ? overrideId : null
+    notifySuccess(t('apiCredentials.agentTier.updated'))
+  } catch (err) {
+    reportError(err)
+  } finally {
+    savingAgentTierCredId.value = null
+  }
+}
+
+const handleToggleCredActive = async (cred: AdminApiCredential) => {
+  const msg = cred.is_active
+    ? t('apiCredentials.toggle.disableConfirm')
+    : t('apiCredentials.toggle.enableConfirm')
+  const ok = await confirmAction(msg)
+  if (!ok) return
+  try {
+    await adminAPI.updateApiCredentialStatus(cred.id, { is_active: !cred.is_active })
+    cred.is_active = !cred.is_active
+    notifySuccess(t('apiCredentials.toggle.success'))
+  } catch (err) {
+    reportError(err)
+  }
+}
+
+const handleDeleteCred = async (cred: AdminApiCredential) => {
+  const ok = await confirmAction(t('apiCredentials.delete.confirm'))
+  if (!ok) return
+  try {
+    await adminAPI.deleteApiCredential(cred.id)
+    notifySuccess(t('apiCredentials.delete.success'))
+    await fetchAgents(agentsPagination.page)
+  } catch (err) {
+    reportError(err)
+  }
+}
+
+const handleLegacyApprove = async (cred: AdminApiCredential) => {
+  const ok = await confirmAction(t('apiCredentials.approve.confirm'))
+  if (!ok) return
+  try {
+    await adminAPI.approveApiCredential(cred.id)
+    notifySuccess(t('apiCredentials.approve.success'))
+    await fetchAgents(agentsPagination.page)
+  } catch (err) {
+    reportError(err)
+  }
+}
+
+// Modal 3: 手动指定用户开通代理
+const showGrantModal = ref(false)
+const grantingAgent = ref(false)
+const userSearching = ref(false)
+const userCandidates = ref<AdminUser[]>([])
+const selectedGrantUser = ref<AdminUser | null>(null)
+const grantForm = reactive({
+  targetInput: '',
+  tierMode: '__auto__',
+  ipText: '',
+})
+
+const searchUserCandidates = async (kw: string) => {
+  const clean = kw.trim()
+  if (!clean) {
+    userCandidates.value = []
+    return
+  }
+  userSearching.value = true
+  try {
+    const res = await adminAPI.getUsers({ page: 1, page_size: 8, keyword: clean })
+    userCandidates.value = Array.isArray(res.data?.data) ? res.data.data : []
+  } catch {
+    userCandidates.value = []
+  } finally {
+    userSearching.value = false
+  }
+}
+
+const debouncedGrantUserSearch = useDebounceFn((kw: string) => searchUserCandidates(kw), 260)
+
+const openGrantAgentModal = () => {
+  selectedGrantUser.value = null
+  userCandidates.value = []
+  grantForm.targetInput = ''
+  grantForm.tierMode = '__auto__'
+  grantForm.ipText = ''
+  showGrantModal.value = true
+}
+
+const pickGrantCandidate = (u: AdminUser) => {
+  selectedGrantUser.value = u
+  grantForm.targetInput = u.email
+  userCandidates.value = []
+}
+
+const submitGrantAgent = async () => {
+  const rawTarget = grantForm.targetInput.trim()
+  if (!selectedGrantUser.value && !rawTarget) {
+    notifyError(t('agentPricing.grantModal.userRequired'))
+    return
+  }
+  const ipEntries = grantForm.ipText
+    .split(/[\r\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  const payload: {
+    user_id?: number
+    email?: string
+    override_agent_tier_id?: number | null
+    ip_whitelist?: string[]
+  } = {
+    override_agent_tier_id:
+      grantForm.tierMode === '__auto__' ? null : Number(grantForm.tierMode) || null,
+    ip_whitelist: ipEntries,
+  }
+
+  if (selectedGrantUser.value && selectedGrantUser.value.email === rawTarget) {
+    payload.user_id = selectedGrantUser.value.id
+    payload.email = selectedGrantUser.value.email
+  } else if (/^\d+$/.test(rawTarget)) {
+    payload.user_id = Number(rawTarget)
+  } else {
+    payload.email = rawTarget
+  }
+
+  grantingAgent.value = true
+  try {
+    await adminAPI.grantApiCredential(payload)
+    notifySuccess(t('agentPricing.messages.agentGranted'))
+    showGrantModal.value = false
+    activeWorkspaceTab.value = 'agents'
+    await fetchAgents(1)
+  } catch (err) {
+    reportError(err)
+  } finally {
+    grantingAgent.value = false
+  }
+}
+
+// Modal 4: 代配公网 IP 白名单
+const showIPModal = ref(false)
+const savingIPModal = ref(false)
+const editingIPCred = ref<AdminApiCredential | null>(null)
+const editingIPText = ref('')
+
+const openIPWhitelistModal = (cred: AdminApiCredential) => {
+  editingIPCred.value = cred
+  editingIPText.value = Array.isArray(cred.ip_whitelist) ? cred.ip_whitelist.join('\n') : ''
+  showIPModal.value = true
+}
+
+const submitIPWhitelistModal = async () => {
+  if (!editingIPCred.value) return
+  savingIPModal.value = true
+  try {
+    const entries = editingIPText.value
+      .split(/[\r\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const res = await adminAPI.updateApiCredentialIPWhitelist(editingIPCred.value.id, {
+      ip_whitelist: entries,
+    })
+    const saved = Array.isArray(res.data?.data?.ip_whitelist) ? res.data.data.ip_whitelist : entries
+    editingIPCred.value.ip_whitelist = saved
+    notifySuccess(t('apiCredentials.ipWhitelist.saved'))
+    showIPModal.value = false
+  } catch (err) {
+    reportError(err)
+  } finally {
+    savingIPModal.value = false
+  }
+}
+
 onMounted(async () => {
-  await Promise.all([fetchPolicy(), fetchTiers()])
+  await Promise.all([fetchPolicy(), fetchTiers(), fetchAgents(1)])
   if (selectedProductId.value > 0) {
     await fetchMatrix(selectedProductId.value)
   }
@@ -668,6 +913,10 @@ onMounted(async () => {
         <p class="text-sm text-muted-foreground mt-1">{{ t('agentPricing.subtitle') }}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <Button variant="secondary" @click="openGrantAgentModal">
+          <UserPlus class="h-4 w-4 mr-1.5" />
+          {{ t('agentPricing.actions.grantAgent') }}
+        </Button>
         <Button variant="outline" @click="openBatchExposureModal">
           <Globe class="h-4 w-4 mr-1.5" />
           {{ t('agentPricing.actions.batchExposure') }}
@@ -794,8 +1043,22 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- Main Matrix Workspace -->
-    <div class="rounded-xl border bg-card overflow-hidden">
+    <!-- Workspace Tabs: Matrix vs Active Agents -->
+    <Tabs :model-value="activeWorkspaceTab" @update:model-value="onWorkspaceTabChange">
+      <TabsList>
+        <TabsTrigger value="matrix">
+          <Layers class="h-3.5 w-3.5 mr-1.5" />
+          {{ t('agentPricing.tabs.matrix') }}
+        </TabsTrigger>
+        <TabsTrigger value="agents">
+          <Users class="h-3.5 w-3.5 mr-1.5" />
+          {{ t('agentPricing.tabs.agents', { count: agentsPagination.total }) }}
+        </TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="matrix" class="mt-4">
+        <!-- Main Matrix Workspace -->
+        <div class="rounded-xl border bg-card overflow-hidden">
       <!-- Product Selector & Exposure Bar -->
       <div class="p-4 border-b space-y-4">
         <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
@@ -1198,6 +1461,204 @@ onMounted(async () => {
         </div>
       </div>
     </div>
+      </TabsContent>
+
+      <!-- Tab 2: 已开通代理管控 -->
+      <TabsContent value="agents" class="mt-4">
+        <div class="rounded-xl border bg-card overflow-hidden">
+          <div class="p-4 border-b flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex flex-wrap items-center gap-2.5">
+              <Select
+                v-model="agentsFilter"
+                @update:model-value="() => fetchAgents(1)"
+              >
+                <SelectTrigger class="h-9 w-[170px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="approved">{{ t('agentPricing.agentsTab.filterApproved') }}</SelectItem>
+                  <SelectItem value="__all__">{{ t('agentPricing.agentsTab.filterAll') }}</SelectItem>
+                </SelectContent>
+              </Select>
+              <div class="relative w-full sm:w-64">
+                <Search class="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  v-model="agentsSearch"
+                  class="pl-8 h-9 text-xs"
+                  :placeholder="t('apiCredentials.filters.searchPlaceholder')"
+                  @update:model-value="debouncedAgentsSearch"
+                  @keyup.enter="fetchAgents(1)"
+                />
+              </div>
+              <Button size="sm" variant="outline" @click="fetchAgents(agentsPagination.page)">
+                {{ t('admin.common.refresh') }}
+              </Button>
+            </div>
+
+            <Button size="sm" @click="openGrantAgentModal">
+              <UserPlus class="h-3.5 w-3.5 mr-1.5" />
+              {{ t('agentPricing.actions.grantAgent') }}
+            </Button>
+          </div>
+
+          <TableSkeleton v-if="agentsLoading" :rows="5" :columns="7" />
+          <div v-else-if="agents.length === 0" class="py-12 text-center text-sm text-muted-foreground">
+            {{ t('agentPricing.agentsTab.empty') }}
+          </div>
+          <div v-else class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="border-b bg-muted/40 text-left text-xs font-medium text-muted-foreground">
+                <tr>
+                  <th class="p-3">{{ t('apiCredentials.columns.id') }}</th>
+                  <th class="p-3 min-w-[180px]">{{ t('apiCredentials.columns.user') }}</th>
+                  <th class="p-3 min-w-[130px]">{{ t('apiCredentials.columns.apiKey') }}</th>
+                  <th class="p-3 min-w-[180px]">{{ t('apiCredentials.columns.agentTier') }}</th>
+                  <th class="p-3 min-w-[130px]">{{ t('apiCredentials.columns.ipWhitelist') }}</th>
+                  <th class="p-3 min-w-[90px]">{{ t('apiCredentials.columns.isActive') }}</th>
+                  <th class="p-3 min-w-[140px]">{{ t('apiCredentials.columns.lastUsedAt') }}</th>
+                  <th class="p-3 text-right min-w-[150px]">{{ t('apiCredentials.columns.actions') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y">
+                <tr v-for="cred in agents" :key="cred.id" class="hover:bg-muted/20">
+                  <td class="p-3"><IdCell :value="cred.id" /></td>
+                  <td class="p-3 text-xs">
+                    <div class="font-medium text-foreground">{{ cred.user?.display_name || '-' }}</div>
+                    <div class="text-muted-foreground break-all">{{ cred.user?.email || '-' }}</div>
+                    <div class="text-muted-foreground mt-0.5">
+                      ID:
+                      <a
+                        :href="userDetailLink(cred.user_id)"
+                        target="_blank"
+                        rel="noopener"
+                        class="font-mono text-primary underline-offset-4 hover:underline"
+                      >
+                        #{{ cred.user_id }}
+                      </a>
+                    </div>
+                  </td>
+                  <td class="p-3 font-mono text-xs break-all">
+                    <div>{{ cred.api_key || '-' }}</div>
+                    <Badge
+                      v-if="cred.status !== 'approved'"
+                      variant="secondary"
+                      class="mt-1 text-[10px]"
+                    >
+                      {{ t(`apiCredentials.status.${cred.status}`, cred.status) }}
+                    </Badge>
+                  </td>
+                  <td class="p-3">
+                    <Select
+                      v-if="cred.status === 'approved'"
+                      :model-value="cred.override_agent_tier_id ? String(cred.override_agent_tier_id) : '__auto__'"
+                      :disabled="savingAgentTierCredId === cred.id"
+                      @update:model-value="(v) => handleChangeCredAgentTier(cred, v)"
+                    >
+                      <SelectTrigger class="h-8 text-xs w-[168px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__auto__">{{ t('apiCredentials.agentTier.auto') }}</SelectItem>
+                        <SelectItem v-for="tier in activeTiers" :key="tier.id" :value="String(tier.id)">
+                          {{ t('apiCredentials.agentTier.lockedPrefix') }}{{ getLocalizedText(tier.name) }}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <span v-else class="text-xs text-muted-foreground">-</span>
+                  </td>
+                  <td class="p-3">
+                    <template v-if="cred.status === 'approved'">
+                      <Badge
+                        v-if="cred.ip_whitelist?.length"
+                        variant="default"
+                        class="cursor-pointer font-mono text-xs"
+                        @click="openIPWhitelistModal(cred)"
+                      >
+                        {{ t('apiCredentials.ipWhitelist.count', { count: cred.ip_whitelist.length }) }}
+                      </Badge>
+                      <Badge
+                        v-else
+                        variant="secondary"
+                        class="cursor-pointer text-xs"
+                        @click="openIPWhitelistModal(cred)"
+                      >
+                        {{ t('apiCredentials.ipWhitelist.unset') }}
+                      </Badge>
+                    </template>
+                    <span v-else class="text-xs text-muted-foreground">-</span>
+                  </td>
+                  <td class="p-3">
+                    <Badge :variant="cred.is_active ? 'default' : 'outline'">
+                      {{ cred.is_active ? 'ON' : 'OFF' }}
+                    </Badge>
+                  </td>
+                  <td class="p-3 text-xs text-muted-foreground">
+                    <div>{{ formatDateTime(cred.last_used_at) }}</div>
+                    <div class="text-[11px]">{{ formatDateTime(cred.approved_at || cred.created_at) }}</div>
+                  </td>
+                  <td class="p-3 text-right">
+                    <div class="inline-flex flex-wrap justify-end gap-1">
+                      <Button
+                        v-if="cred.status === 'pending_review'"
+                        size="xs"
+                        variant="default"
+                        @click="handleLegacyApprove(cred)"
+                      >
+                        {{ t('apiCredentials.actions.approve') }}
+                      </Button>
+                      <Button
+                        v-if="cred.status === 'approved'"
+                        size="xs"
+                        variant="outline"
+                        @click="openIPWhitelistModal(cred)"
+                      >
+                        IP
+                      </Button>
+                      <Button
+                        v-if="cred.status === 'approved'"
+                        size="xs"
+                        :variant="cred.is_active ? 'outline' : 'default'"
+                        @click="handleToggleCredActive(cred)"
+                      >
+                        {{ cred.is_active ? t('apiCredentials.actions.disable') : t('apiCredentials.actions.enable') }}
+                      </Button>
+                      <Button size="xs" variant="destructive" @click="handleDeleteCred(cred)">
+                        {{ t('apiCredentials.actions.delete') }}
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div
+            v-if="agentsPagination.total_page > 1"
+            class="p-3 border-t flex items-center justify-between text-xs text-muted-foreground"
+          >
+            <span>{{ agentsPagination.page }} / {{ agentsPagination.total_page }} ({{ agentsPagination.total }})</span>
+            <div class="flex items-center gap-1.5">
+              <Button
+                size="xs"
+                variant="outline"
+                :disabled="agentsPagination.page <= 1"
+                @click="fetchAgents(agentsPagination.page - 1)"
+              >
+                &laquo;
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                :disabled="agentsPagination.page >= agentsPagination.total_page"
+                @click="fetchAgents(agentsPagination.page + 1)"
+              >
+                &raquo;
+              </Button>
+            </div>
+          </div>
+        </div>
+      </TabsContent>
+    </Tabs>
 
     <!-- Modal 1: AgentTier Create / Edit -->
     <Dialog v-model:open="showTierModal">
@@ -1422,6 +1883,128 @@ onMounted(async () => {
                 {{ t('agentPricing.batchModal.enableSelected') }}
               </Button>
             </div>
+          </div>
+        </div>
+      </DialogScrollContent>
+    </Dialog>
+
+    <!-- Modal 3: 手动指定用户开通代理 -->
+    <Dialog v-model:open="showGrantModal">
+      <DialogScrollContent class="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{{ t('agentPricing.grantModal.title') }}</DialogTitle>
+        </DialogHeader>
+
+        <div class="space-y-4 py-2">
+          <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs text-muted-foreground space-y-1">
+            <div class="font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+              <ShieldCheck class="h-4 w-4" />
+              <span>{{ t('agentPricing.grantModal.securityTitle') }}</span>
+            </div>
+            <p>{{ t('agentPricing.grantModal.securityDesc') }}</p>
+          </div>
+
+          <div class="space-y-1.5 relative">
+            <Label class="text-xs">{{ t('agentPricing.grantModal.targetUserLabel') }} *</Label>
+            <Input
+              v-model="grantForm.targetInput"
+              :placeholder="t('agentPricing.grantModal.targetUserPlaceholder')"
+              @update:model-value="
+                (v) => {
+                  const str = String(v ?? '')
+                  if (selectedGrantUser && selectedGrantUser.email !== str) {
+                    selectedGrantUser = null
+                  }
+                  debouncedGrantUserSearch(str)
+                }
+              "
+            />
+            <div
+              v-if="userCandidates.length > 0"
+              class="rounded-lg border bg-popover shadow-md max-h-48 overflow-y-auto divide-y text-xs"
+            >
+              <button
+                v-for="u in userCandidates"
+                :key="u.id"
+                type="button"
+                class="w-full px-3 py-2 text-left hover:bg-accent flex items-center justify-between gap-2"
+                @click="pickGrantCandidate(u)"
+              >
+                <div class="min-w-0">
+                  <div class="font-medium truncate">{{ u.email }}</div>
+                  <div class="text-[11px] text-muted-foreground">
+                    #{{ u.id }} · {{ u.display_name || '-' }}
+                  </div>
+                </div>
+                <span class="font-mono text-[11px] text-muted-foreground shrink-0">
+                  {{ t('agentPricing.grantModal.userBalance', { amount: u.wallet_balance ?? '0.00' }) }}
+                </span>
+              </button>
+            </div>
+            <p class="text-[11px] text-muted-foreground">
+              {{ t('agentPricing.grantModal.targetUserHint') }}
+            </p>
+          </div>
+
+          <div class="space-y-1.5">
+            <Label class="text-xs">{{ t('agentPricing.grantModal.tierLabel') }}</Label>
+            <Select v-model="grantForm.tierMode">
+              <SelectTrigger class="h-9 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__auto__">{{ t('apiCredentials.agentTier.auto') }}</SelectItem>
+                <SelectItem v-for="tier in activeTiers" :key="tier.id" :value="String(tier.id)">
+                  {{ t('apiCredentials.agentTier.lockedPrefix') }}{{ getLocalizedText(tier.name) }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div class="space-y-1.5">
+            <Label class="text-xs">{{ t('agentPricing.grantModal.ipWhitelistLabel') }}</Label>
+            <Textarea
+              v-model="grantForm.ipText"
+              rows="3"
+              class="font-mono text-xs"
+              :placeholder="t('apiCredentials.ipWhitelist.placeholder')"
+            />
+            <p class="text-[11px] text-muted-foreground">
+              {{ t('agentPricing.grantModal.ipWhitelistHint') }}
+            </p>
+          </div>
+
+          <div class="flex justify-end gap-2 pt-2">
+            <Button variant="outline" @click="showGrantModal = false">{{ t('admin.common.cancel') }}</Button>
+            <Button :disabled="grantingAgent" @click="submitGrantAgent">
+              {{ t('agentPricing.grantModal.submitBtn') }}
+            </Button>
+          </div>
+        </div>
+      </DialogScrollContent>
+    </Dialog>
+
+    <!-- Modal 4: 代配公网出口 IP 白名单 -->
+    <Dialog v-model:open="showIPModal">
+      <DialogScrollContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{{ t('apiCredentials.columns.ipWhitelist') }}</DialogTitle>
+        </DialogHeader>
+        <div v-if="editingIPCred" class="space-y-3 text-xs">
+          <div class="text-muted-foreground">
+            {{ editingIPCred.user?.email || `#${editingIPCred.user_id}` }}
+          </div>
+          <Textarea
+            v-model="editingIPText"
+            rows="4"
+            class="font-mono text-xs"
+            :placeholder="t('apiCredentials.ipWhitelist.placeholder')"
+          />
+          <div class="flex justify-end gap-2">
+            <Button variant="outline" size="sm" @click="showIPModal = false">{{ t('admin.common.cancel') }}</Button>
+            <Button size="sm" :disabled="savingIPModal" @click="submitIPWhitelistModal">
+              {{ t('apiCredentials.ipWhitelist.save') }}
+            </Button>
           </div>
         </div>
       </DialogScrollContent>

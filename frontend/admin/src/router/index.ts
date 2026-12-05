@@ -336,8 +336,7 @@ const routes = [
       {
         path: 'api-credentials',
         name: 'api-credentials',
-        component: () => import('@/views/admin/ApiCredentials.vue'),
-        meta: { permission: 'GET:/admin/api-credentials' },
+        redirect: () => ({ path: '/agent-pricing', query: { tab: 'agents' } }),
       },
       {
         path: 'telegram-bot',

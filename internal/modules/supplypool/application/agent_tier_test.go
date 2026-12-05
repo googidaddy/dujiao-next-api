@@ -166,13 +166,12 @@ func TestAgentTiersDynamicPricingThresholdAndOrderTrace(t *testing.T) {
 	if !eligAfter.Eligible || eligAfter.ApiDocURL != "https://apidoc.185101.xyz" {
 		t.Fatalf("expected eligible with doc url, got %+v", eligAfter)
 	}
-	applied, err := credSvc.Apply(u1.ID)
+	approved, err := credSvc.Apply(u1.ID)
 	if err != nil {
 		t.Fatalf("apply after reaching 1000 failed: %v", err)
 	}
-	approved, _, err := credSvc.Approve(applied.ID)
-	if err != nil {
-		t.Fatalf("approve failed: %v", err)
+	if approved.Status != constants.ApiCredentialStatusApproved || !approved.IsActive || approved.ApiKey == "" || approved.ApiSecret == "" {
+		t.Fatalf("expected self-service Apply to auto-approve with api_key/api_secret, got %+v", approved)
 	}
 
 	// 即使后续退款跌回 500，已获批凭证保持 active 且仍可见 apidoc
@@ -275,6 +274,28 @@ func TestAgentTiersDynamicPricingThresholdAndOrderTrace(t *testing.T) {
 	p2AfterSync, _, _, _ := poolSvc.ResolveAgentOrderPrice(u1.ID, approved.ID, prod.ID, sku.ID, decimal.NewFromInt(12), decimal.Zero, false)
 	if p2AfterSync.StringFixed(2) != "7.70" {
 		t.Fatalf("expected dynamic agent price auto-updated to 7.70 after upstream cost rose to 6.50, got %s", p2AfterSync.StringFixed(2))
+	}
+
+	// 验证 0 余额测试号（如 z1599137080@gmail.com）由后台按邮箱直接指定开通并锁定满5万总代等级
+	uZero := &userdomain.User{
+		Email:          "z1599137080@gmail.com",
+		PasswordHash:   "x",
+		TotalSpent:     money.FromDecimal(decimal.Zero),
+		TotalRecharged: money.FromDecimal(decimal.Zero),
+	}
+	if err := db.Create(uZero).Error; err != nil {
+		t.Fatalf("create zero-balance user: %v", err)
+	}
+	grantedVIP, err := credSvc.GrantByAdmin(0, "z1599137080@gmail.com", &t3.ID, []string{"198.51.100.88"})
+	if err != nil {
+		t.Fatalf("grant by admin email failed: %v", err)
+	}
+	if grantedVIP.Status != constants.ApiCredentialStatusApproved || !grantedVIP.IsActive {
+		t.Fatalf("expected granted credential approved and active, got %+v", grantedVIP)
+	}
+	pVIP, _, nameVIP, _ := poolSvc.ResolveAgentOrderPrice(uZero.ID, grantedVIP.ID, prod.ID, sku.ID, decimal.NewFromInt(12), decimal.Zero, false)
+	if pVIP.StringFixed(2) != "7.10" || nameVIP != "满5万总代" { // 6.50 + 0.60 = 7.10
+		t.Fatalf("zero-balance locked VIP agent want 7.10/满5万总代, got %s/%s", pVIP.StringFixed(2), nameVIP)
 	}
 
 	// 3. 验证「上游 -> 我 -> 下游代理」全链路拓扑与竞标决策快照

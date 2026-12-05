@@ -4,6 +4,7 @@ import "github.com/gin-gonic/gin"
 
 func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 	admin.GET("/api-credentials", handler.GetApiCredentials)
+	admin.POST("/api-credentials/grant", handler.GrantApiCredential)
 	admin.GET("/api-credentials/:id", handler.GetApiCredential)
 	admin.POST("/api-credentials/:id/approve", handler.ApproveApiCredential)
 	admin.POST("/api-credentials/:id/reject", handler.RejectApiCredential)

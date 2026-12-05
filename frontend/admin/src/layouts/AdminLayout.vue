@@ -460,12 +460,6 @@ const navGroups = computed<NavGroup[]>(() => {
           icon: ClipboardCheck,
           permission: 'GET:/admin/reconciliation/jobs',
         },
-        {
-          label: t('admin.navItems.apiCredentials'),
-          to: '/api-credentials',
-          icon: KeyRound,
-          permission: 'GET:/admin/api-credentials',
-        },
       ],
     },
     {

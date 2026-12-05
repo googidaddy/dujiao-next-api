@@ -63,6 +63,34 @@ func (b *Bridge) EvaluateApplicant(userID uint, hasApprovedCredential bool) (api
 	}, nil
 }
 
+// ResolveTargetUser 按用户 ID 或邮箱解析有效注册用户 ID，供后台手动指定开通代理使用。
+func (b *Bridge) ResolveTargetUser(userID uint, email string) (uint, error) {
+	if b == nil || b.db == nil {
+		return 0, apicredentialcontract.ErrTargetUserNotFound
+	}
+	var u userdomain.User
+	if userID > 0 {
+		if err := b.db.Select("id").Where("id = ? AND deleted_at IS NULL", userID).First(&u).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return 0, apicredentialcontract.ErrTargetUserNotFound
+			}
+			return 0, err
+		}
+		return u.ID, nil
+	}
+	cleanEmail := strings.TrimSpace(email)
+	if cleanEmail == "" {
+		return 0, apicredentialcontract.ErrTargetUserNotFound
+	}
+	if err := b.db.Select("id").Where("LOWER(email) = LOWER(?) AND deleted_at IS NULL", cleanEmail).First(&u).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, apicredentialcontract.ErrTargetUserNotFound
+		}
+		return 0, err
+	}
+	return u.ID, nil
+}
+
 // GetAgentBuyerContext 读取 API 代理买家的累计消费/充值额与特批锁定等级。
 func (b *Bridge) GetAgentBuyerContext(userID, credentialID uint) (*supplypoolcontract.AgentBuyerContext, error) {
 	if b == nil || b.db == nil || userID == 0 {

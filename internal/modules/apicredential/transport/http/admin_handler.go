@@ -16,6 +16,7 @@ import (
 type AdminService interface {
 	List(apicredentialcontract.ListFilter) ([]apicredentialdomain.ApiCredential, int64, error)
 	GetByID(id uint) (*apicredentialdomain.ApiCredential, error)
+	GrantByAdmin(userID uint, email string, overrideTierID *uint, ipWhitelist []string) (*apicredentialdomain.ApiCredential, error)
 	Approve(id uint) (*apicredentialdomain.ApiCredential, string, error)
 	Reject(id uint, reason string) error
 	SetActive(id uint, active bool) error
@@ -242,5 +243,37 @@ func (h *AdminHandler) UpdateApiCredentialIPWhitelist(c *gin.Context) {
 	response.Success(c, gin.H{
 		"updated":      true,
 		"ip_whitelist": updated,
+	})
+}
+
+type GrantApiCredentialRequest struct {
+	UserID              uint     `json:"user_id"`
+	Email               string   `json:"email"`
+	OverrideAgentTierID *uint    `json:"override_agent_tier_id"`
+	IPWhitelist         []string `json:"ip_whitelist"`
+}
+
+// GrantApiCredential 管理员手动指定用户（邮箱或 ID）开通 API 代理并设置锁定等级。
+func (h *AdminHandler) GrantApiCredential(c *gin.Context) {
+	var req GrantApiCredentialRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	cred, err := h.service.GrantByAdmin(req.UserID, req.Email, req.OverrideAgentTierID, req.IPWhitelist)
+	if err != nil {
+		switch {
+		case errors.Is(err, apicredentialcontract.ErrTargetUserNotFound):
+			ginutil.RespondError(c, response.CodeNotFound, "error.user_not_found", nil)
+		case errors.Is(err, apicredentialcontract.ErrInvalidIPWhitelist):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.api_credential_ip_whitelist", nil)
+		default:
+			ginutil.RespondError(c, response.CodeInternal, "error.api_credential_approve_failed", err)
+		}
+		return
+	}
+	response.Success(c, gin.H{
+		"credential": cred,
+		"granted":    true,
 	})
 }

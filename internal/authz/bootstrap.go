@@ -163,6 +163,7 @@ func BuiltinRoleSeeds() []RoleSeed {
 				{Object: "/admin/reconciliation/jobs/:id", Action: "GET"},
 				{Object: "/admin/reconciliation/items/:id/resolve", Action: "PUT"},
 				{Object: "/admin/api-credentials", Action: "*"},
+				{Object: "/admin/api-credentials/grant", Action: "POST"},
 				{Object: "/admin/api-credentials/:id", Action: "*"},
 				{Object: "/admin/api-credentials/:id/approve", Action: "POST"},
 				{Object: "/admin/api-credentials/:id/reject", Action: "POST"},

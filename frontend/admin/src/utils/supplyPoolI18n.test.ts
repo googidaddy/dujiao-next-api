@@ -33,6 +33,7 @@ describe('SupplyPool, AgentPricing & Full-Chain Order Trace tri-lingual i18n cov
       expect(i18n.global.te(key, loc), `missing key ${key} in ${loc}`).toBe(true)
       const rendered = i18n.global.t(key, {
         count: 3,
+        amount: '0.00',
         sku: 'US (+1)',
         tier: 'Pro Agent',
         name: 'Tier 10k',

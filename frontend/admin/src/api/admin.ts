@@ -922,6 +922,12 @@ export const adminAPI = {
 
   // API 凭证管理
   getApiCredentials: (params?: Record<string, unknown>) => api.get('/admin/api-credentials', { params }),
+  grantApiCredential: (data: {
+    user_id?: number
+    email?: string
+    override_agent_tier_id?: number | null
+    ip_whitelist?: string[]
+  }) => api.post('/admin/api-credentials/grant', data),
   getApiCredential: (id: number) => api.get(`/admin/api-credentials/${id}`),
   approveApiCredential: (id: number) => api.post(`/admin/api-credentials/${id}/approve`),
   rejectApiCredential: (id: number, data: { reason: string }) => api.post(`/admin/api-credentials/${id}/reject`, data),

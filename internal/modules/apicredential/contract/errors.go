@@ -9,4 +9,5 @@ var (
 	ErrPendingExist       = errors.New("pending application already exists")
 	ErrThresholdNotMet    = errors.New("api credential threshold not met")
 	ErrInvalidIPWhitelist = errors.New("invalid api credential ip whitelist")
+	ErrTargetUserNotFound = errors.New("target user not found")
 )

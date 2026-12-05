@@ -112,8 +112,10 @@ func (h *UserHandler) ApplyApiCredential(c *gin.Context) {
 	}
 
 	response.Success(c, gin.H{
-		"id":     cred.ID,
-		"status": cred.Status,
+		"id":         cred.ID,
+		"status":     cred.Status,
+		"api_key":    cred.ApiKey,
+		"api_secret": cred.ApiSecret,
 	})
 }
 

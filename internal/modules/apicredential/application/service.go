@@ -56,7 +56,7 @@ func (s *Service) ensureApplyEligible(userID uint) error {
 	return nil
 }
 
-// Apply 用户申请 API 对接权限
+// Apply 满足准入门槛的用户自助开通 API 凭证（达标自动审批通过并生成 API Key / Secret，无需人工审批）。
 func (s *Service) Apply(userID uint) (*apicredentialdomain.ApiCredential, error) {
 	existing, err := s.credRepo.GetAnyByUserID(userID)
 	if err != nil {
@@ -68,7 +68,7 @@ func (s *Service) Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 			if err := s.ensureApplyEligible(userID); err != nil {
 				return nil, err
 			}
-			if err := resetApiCredentialForReapply(existing); err != nil {
+			if err := issueApprovedApiCredential(existing, true); err != nil {
 				return nil, err
 			}
 			if err := s.credRepo.UpdateAny(existing); err != nil {
@@ -78,24 +78,19 @@ func (s *Service) Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 		}
 
 		switch existing.Status {
-		case constants.ApiCredentialStatusPendingReview:
-			return nil, apicredentialcontract.ErrPendingExist
-		case constants.ApiCredentialStatusApproved:
+		case constants.ApiCredentialStatusApproved, constants.ApiCredentialStatusDisabled:
 			return nil, apicredentialcontract.ErrExists
-		case constants.ApiCredentialStatusRejected:
+		case constants.ApiCredentialStatusPendingReview, constants.ApiCredentialStatusRejected:
 			if err := s.ensureApplyEligible(userID); err != nil {
 				return nil, err
 			}
-			// 允许重新申请，并重置旧审批与凭证痕迹。
-			if err := resetApiCredentialForReapply(existing); err != nil {
+			if err := issueApprovedApiCredential(existing, true); err != nil {
 				return nil, err
 			}
 			if err := s.credRepo.Update(existing); err != nil {
 				return nil, err
 			}
 			return existing, nil
-		case constants.ApiCredentialStatusDisabled:
-			return nil, apicredentialcontract.ErrExists
 		}
 	}
 
@@ -103,14 +98,11 @@ func (s *Service) Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 		return nil, err
 	}
 
-	apiKey, err := generateRandomHex(32)
-	if err != nil {
-		return nil, err
-	}
 	cred := &apicredentialdomain.ApiCredential{
 		UserID: userID,
-		ApiKey: apiKey,
-		Status: constants.ApiCredentialStatusPendingReview,
+	}
+	if err := issueApprovedApiCredential(cred, true); err != nil {
+		return nil, err
 	}
 	if err := s.credRepo.Create(cred); err != nil {
 		return nil, err
@@ -118,18 +110,26 @@ func (s *Service) Apply(userID uint) (*apicredentialdomain.ApiCredential, error)
 	return cred, nil
 }
 
-func resetApiCredentialForReapply(cred *apicredentialdomain.ApiCredential) error {
+func issueApprovedApiCredential(cred *apicredentialdomain.ApiCredential, withInitialSecret bool) error {
 	apiKey, err := generateRandomHex(32)
 	if err != nil {
 		return err
 	}
+	apiSecret := ""
+	if withInitialSecret {
+		apiSecret, err = generateRandomHex(64)
+		if err != nil {
+			return err
+		}
+	}
+	now := time.Now()
 	cred.ApiKey = apiKey
-	cred.ApiSecret = ""
-	cred.Status = constants.ApiCredentialStatusPendingReview
+	cred.ApiSecret = apiSecret
+	cred.Status = constants.ApiCredentialStatusApproved
 	cred.RejectReason = ""
-	cred.ApprovedAt = nil
+	cred.ApprovedAt = &now
 	cred.LastUsedAt = nil
-	cred.IsActive = false
+	cred.IsActive = true
 	cred.IPWhitelist = []string{}
 	cred.DeletedAt = nil
 	return nil
@@ -361,6 +361,76 @@ func (s *Service) SetOverrideAgentTier(id uint, tierID *uint) error {
 	}
 	cred.OverrideAgentTierID = tierID
 	return s.credRepo.Update(cred)
+}
+
+// GrantByAdmin 管理员直接为指定用户（支持邮箱或 ID）开通 API 代理并设置可选锁定等级与公网 IP 白名单（无需凑满自助门槛，也不往账户充入余额）。
+func (s *Service) GrantByAdmin(userID uint, email string, overrideTierID *uint, ipWhitelist []string) (*apicredentialdomain.ApiCredential, error) {
+	resolvedUserID := userID
+	if s.policy != nil {
+		uid, err := s.policy.ResolveTargetUser(userID, email)
+		if err != nil {
+			return nil, err
+		}
+		resolvedUserID = uid
+	} else if resolvedUserID == 0 {
+		return nil, apicredentialcontract.ErrTargetUserNotFound
+	}
+
+	normalizedIPs, err := apicredentialcontract.NormalizePublicIPWhitelist(ipWhitelist)
+	if err != nil {
+		return nil, err
+	}
+
+	var tierPtr *uint
+	if overrideTierID != nil && *overrideTierID > 0 {
+		val := *overrideTierID
+		tierPtr = &val
+	}
+
+	existing, err := s.credRepo.GetAnyByUserID(resolvedUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	if existing == nil {
+		cred := &apicredentialdomain.ApiCredential{
+			UserID:              resolvedUserID,
+			OverrideAgentTierID: tierPtr,
+		}
+		if err := issueApprovedApiCredential(cred, false); err != nil {
+			return nil, err
+		}
+		cred.IPWhitelist = normalizedIPs
+		if err := s.credRepo.Create(cred); err != nil {
+			return nil, err
+		}
+		return s.GetByID(cred.ID)
+	}
+
+	// 若该用户原本已是 approved 凭证，保留既有 ApiKey/ApiSecret 不中断线上调用，仅更新激活态、锁定等级与（若传入的）IP 白名单
+	if existing.DeletedAt == nil && existing.Status == constants.ApiCredentialStatusApproved {
+		existing.IsActive = true
+		existing.OverrideAgentTierID = tierPtr
+		if len(normalizedIPs) > 0 {
+			existing.IPWhitelist = normalizedIPs
+		} else if existing.IPWhitelist == nil {
+			existing.IPWhitelist = []string{}
+		}
+		if err := s.credRepo.Update(existing); err != nil {
+			return nil, err
+		}
+		return s.GetByID(existing.ID)
+	}
+
+	if err := issueApprovedApiCredential(existing, false); err != nil {
+		return nil, err
+	}
+	existing.OverrideAgentTierID = tierPtr
+	existing.IPWhitelist = normalizedIPs
+	if err := s.credRepo.UpdateAny(existing); err != nil {
+		return nil, err
+	}
+	return s.GetByID(existing.ID)
 }
 
 func generateRandomHex(byteLen int) (string, error) {
