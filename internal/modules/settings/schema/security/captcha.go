@@ -314,7 +314,7 @@ func PublicCaptchaSetting(setting CaptchaSetting) jsonmap.JSON {
 // IsSceneEnabled 判断指定场景是否开启。
 func (s CaptchaSetting) IsSceneEnabled(scene string) bool {
 	switch strings.ToLower(strings.TrimSpace(scene)) {
-	case constants.CaptchaSceneLogin:
+	case constants.CaptchaSceneLogin, constants.CaptchaSceneAdminLogin:
 		return s.Scenes.Login
 	case constants.CaptchaSceneRegisterSendCode:
 		return s.Scenes.RegisterSendCode

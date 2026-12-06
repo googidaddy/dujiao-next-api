@@ -148,6 +148,8 @@ security:
     require_lower: true
     require_number: true
     require_special: false
+  # 后台管理员登录验证码豁免的可信来源 IP / CIDR 列表（仅对后台登录生效，不影响前台顾客任何验证码场景）
+  admin_captcha_trusted_ips: []
 
 email:
   enabled: true

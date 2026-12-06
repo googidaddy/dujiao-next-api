@@ -259,9 +259,10 @@ func DefaultCORSAllowedHeaders() []string {
 
 // SecurityConfig 安全配置
 type SecurityConfig struct {
-	LoginRateLimit    LoginRateLimitConfig    `mapstructure:"login_rate_limit"`
-	AdminAPIRateLimit AdminAPIRateLimitConfig `mapstructure:"admin_api_rate_limit"`
-	PasswordPolicy    PasswordPolicyConfig    `mapstructure:"password_policy"`
+	LoginRateLimit         LoginRateLimitConfig    `mapstructure:"login_rate_limit"`
+	AdminAPIRateLimit      AdminAPIRateLimitConfig `mapstructure:"admin_api_rate_limit"`
+	PasswordPolicy         PasswordPolicyConfig    `mapstructure:"password_policy"`
+	AdminCaptchaTrustedIPs []string                `mapstructure:"admin_captcha_trusted_ips"`
 }
 
 // AdminAPIRateLimitConfig limits machine requests by source IP and verified token.
@@ -405,6 +406,7 @@ func Load() *Config {
 	viper.SetDefault("security.password_policy.require_lower", true)
 	viper.SetDefault("security.password_policy.require_number", true)
 	viper.SetDefault("security.password_policy.require_special", false)
+	viper.SetDefault("security.admin_captcha_trusted_ips", []string{})
 	viper.SetDefault("email.enabled", false)
 	viper.SetDefault("email.host", "")
 	viper.SetDefault("email.port", 587)

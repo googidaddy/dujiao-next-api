@@ -124,6 +124,10 @@ func (a publicConfigCaptchaAdapter) GetPublicSetting() (jsonmap.JSON, error) {
 	return a.svc.GetPublicSetting()
 }
 
+func (a publicConfigCaptchaAdapter) IsAdminTrustedIP(clientIP string) bool {
+	return a.svc != nil && a.svc.IsAdminTrustedIP(clientIP)
+}
+
 type publicConfigTelegramAdapter struct {
 	svc *telegramauthapp.Service
 }

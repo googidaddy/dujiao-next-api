@@ -106,6 +106,10 @@ func (c *Container) loadRuntimeSettings() {
 func (c *Container) initIdentityAndCatalogServices() {
 	c.EmailSender = notificationsmtp.New(&c.Config.Email)
 	c.CaptchaService = captchaapp.NewService(c.SettingService, c.Config.Captcha, captchaturnstile.New())
+	if err := c.CaptchaService.SetAdminTrustedIPs(c.Config.Security.AdminCaptchaTrustedIPs); err != nil {
+		logger.Errorw("provider_init_admin_captcha_trusted_ips_failed", "error", err)
+		panic(err)
+	}
 	c.AuthService = adminauthapp.NewService(c.Config, c.AdminStore)
 	c.TOTPService = admintotpapp.NewService(c.Config, c.AdminStore, cache.Client())
 	c.UserTOTPService = usertotpapp.NewService(c.Config, c.UserStore, cache.Client())

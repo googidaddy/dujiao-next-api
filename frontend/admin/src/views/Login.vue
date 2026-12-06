@@ -27,6 +27,7 @@ const useRecovery = ref(false)
 const error = ref('')
 const loadingCaptcha = ref(false)
 const captchaConfig = ref<any>(null)
+const adminCaptchaBypass = ref(false)
 const captchaPayload = ref<CaptchaPayload>({})
 const turnstileToken = ref('')
 const imageCaptchaRef = ref<InstanceType<typeof ImageCaptcha> | null>(null)
@@ -34,6 +35,7 @@ const turnstileRef = ref<InstanceType<typeof TurnstileCaptcha> | null>(null)
 
 const captchaProvider = computed(() => String(captchaConfig.value?.provider || 'none'))
 const loginCaptchaEnabled = computed(() => {
+  if (adminCaptchaBypass.value) return false
   const loginScene = !!captchaConfig.value?.scenes?.login
   return loginScene && captchaProvider.value !== 'none'
 })
@@ -165,8 +167,10 @@ const loadCaptchaConfig = async () => {
     const payload = res.data?.data as any
     applySiteIcon(payload?.brand?.site_icon)
     captchaConfig.value = payload?.captcha || null
+    adminCaptchaBypass.value = Boolean(payload?.admin_captcha_bypass)
   } catch {
     captchaConfig.value = null
+    adminCaptchaBypass.value = false
   } finally {
     loadingCaptcha.value = false
   }

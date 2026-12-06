@@ -48,6 +48,7 @@ type PaymentChannels interface {
 // CaptchaPublic 公开验证码配置端口。
 type CaptchaPublic interface {
 	GetPublicSetting() (jsonmap.JSON, error)
+	IsAdminTrustedIP(clientIP string) bool
 }
 
 // TelegramAuthPublic Telegram 登录公开配置端口。
@@ -144,6 +145,10 @@ func (h *Handler) GetConfig(c *gin.Context) {
 	if hit, err := h.cache.GetJSON(c.Request.Context(), cacheKey, &cached); err == nil && hit {
 		cached["server_time"] = time.Now().UnixMilli()
 		cached["app_version"] = version.Version
+		delete(cached, "admin_captcha_bypass")
+		if h.captcha != nil && h.captcha.IsAdminTrustedIP(c.ClientIP()) {
+			cached["admin_captcha_bypass"] = true
+		}
 		response.Success(c, cached)
 		return
 	}
@@ -243,6 +248,9 @@ func (h *Handler) GetConfig(c *gin.Context) {
 	_ = h.cache.SetJSON(c.Request.Context(), cacheKey, data, publicConfigCacheTTL)
 	data["server_time"] = time.Now().UnixMilli()
 	data["app_version"] = version.Version
+	if h.captcha != nil && h.captcha.IsAdminTrustedIP(c.ClientIP()) {
+		data["admin_captcha_bypass"] = true
+	}
 	response.Success(c, data)
 }
 

@@ -1,6 +1,8 @@
 package application
 
 import (
+	"fmt"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -28,9 +30,10 @@ type Service struct {
 	turnstile      contract.TurnstileVerifier
 	cacheTTL       time.Duration
 
-	mu            sync.RWMutex
-	cachedSetting settingssecurity.CaptchaSetting
-	cachedAt      time.Time
+	mu                   sync.RWMutex
+	cachedSetting        settingssecurity.CaptchaSetting
+	cachedAt             time.Time
+	adminTrustedPrefixes []netip.Prefix
 
 	imageStore          base64Captcha.Store
 	imageStoreMaxStore  int
@@ -45,6 +48,79 @@ func NewService(settingService contract.SettingReader, defaultConfig config.Capt
 		turnstile:      turnstile,
 		cacheTTL:       30 * time.Second,
 	}
+}
+
+// SetAdminTrustedIPs 配置仅用于后台管理员登录豁免的可信来源 IP / CIDR 列表。
+func (s *Service) SetAdminTrustedIPs(raw []string) error {
+	if s == nil {
+		return nil
+	}
+	prefixes, err := parseAdminTrustedPrefixes(raw)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.adminTrustedPrefixes = prefixes
+	s.mu.Unlock()
+	return nil
+}
+
+// IsAdminTrustedIP 判断客户端 IP 是否命中后台登录验证码可信白名单。
+func (s *Service) IsAdminTrustedIP(clientIP string) bool {
+	if s == nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(clientIP)
+	if trimmed == "" {
+		return false
+	}
+	addr, err := netip.ParseAddr(trimmed)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+
+	s.mu.RLock()
+	prefixes := s.adminTrustedPrefixes
+	s.mu.RUnlock()
+
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseAdminTrustedPrefixes(raw []string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range raw {
+		for _, token := range strings.Split(item, ",") {
+			entry := strings.TrimSpace(token)
+			if entry == "" {
+				continue
+			}
+			if strings.Contains(entry, "/") {
+				prefix, err := netip.ParsePrefix(entry)
+				if err != nil {
+					return nil, fmt.Errorf("invalid admin captcha trusted CIDR %q: %w", entry, err)
+				}
+				prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()).Masked()
+				if prefix.Bits() == 0 {
+					return nil, fmt.Errorf("admin captcha trusted CIDR %q cannot match all addresses", entry)
+				}
+				out = append(out, prefix)
+				continue
+			}
+			addr, err := netip.ParseAddr(entry)
+			if err != nil {
+				return nil, fmt.Errorf("invalid admin captcha trusted IP %q: %w", entry, err)
+			}
+			addr = addr.Unmap()
+			out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+		}
+	}
+	return out, nil
 }
 
 // SetDefaultConfig 更新默认配置（通常在后台保存后调用）
@@ -119,6 +195,9 @@ func (s *Service) Verify(scene string, payload contract.VerifyPayload, clientIP 
 	}
 
 	if !setting.IsSceneEnabled(scene) {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(scene), constants.CaptchaSceneAdminLogin) && s.IsAdminTrustedIP(clientIP) {
 		return nil
 	}
 
