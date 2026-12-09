@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,8 @@ import (
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
 	siteconnectiondomain "github.com/dujiao-next/internal/modules/siteconnection/domain"
 	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
+	walletdomain "github.com/dujiao-next/internal/modules/wallet/domain"
+	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/money"
 	upstreamadapter "github.com/dujiao-next/internal/upstream"
 
@@ -523,5 +526,174 @@ func TestCreateOrderStopsBeforePaymentWhenRefCreateFails(t *testing.T) {
 	}
 	if payments.calls.Load() != 0 || orders.canceled != 1 {
 		t.Fatalf("want 0 payments and 1 canceled order, got %d payments and %d canceled", payments.calls.Load(), orders.canceled)
+	}
+}
+
+type privacyStubOrders struct {
+	Orders
+	ord *orderdomain.Order
+}
+
+func (s privacyStubOrders) GetOrderByUser(uint, uint) (*orderdomain.Order, error) {
+	return s.ord, nil
+}
+
+func (s privacyStubOrders) BuildLocalRefundRecordsForOrder(*orderdomain.Order) ([]jsonmap.JSON, error) {
+	return nil, nil
+}
+
+// 确保代理调用的目录与查单接口永远不会泄漏后台设置的成本价 (cost_price / cost_price_amount) 或毛利信息。
+func TestUpstreamCatalogAndOrderNeverExposeCostOrProfit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	prod := productdomain.Product{
+		ID:              18,
+		Slug:            "chatgpt-plus",
+		IsActive:        true,
+		UpstreamEnabled: true,
+		PriceAmount:     money.FromDecimal(decimal.NewFromInt(125)),
+		CostPriceAmount: money.FromDecimal(decimal.RequireFromString("104.97")),
+		SKUs: []productdomain.ProductSKU{{
+			ID:              19,
+			ProductID:       18,
+			SKUCode:         "PLUS-CARD",
+			IsActive:        true,
+			UpstreamEnabled: true,
+			PriceAmount:     money.FromDecimal(decimal.NewFromInt(125)),
+			CostPriceAmount: money.FromDecimal(decimal.RequireFromString("104.97")),
+		}},
+	}
+	handler := &Handler{Dependencies: Dependencies{
+		SupplyPool: stubAgentPool{agentTierPrice: decimal.RequireFromString("116"), hasTier: true},
+		Orders: privacyStubOrders{
+			ord: &orderdomain.Order{
+				ID:          99,
+				OrderNo:     "DJ-PRIVACY-99",
+				UserID:      7,
+				Status:      constants.OrderStatusCompleted,
+				Currency:    "CNY",
+				TotalAmount: money.FromDecimal(decimal.NewFromInt(116)),
+				Items: []orderdomain.OrderItem{{
+					OrderID:    99,
+					ProductID:  18,
+					SKUID:      19,
+					Quantity:   1,
+					UnitPrice:  money.FromDecimal(decimal.NewFromInt(116)),
+					CostPrice:  money.FromDecimal(decimal.RequireFromString("104.97")),
+					TotalPrice: money.FromDecimal(decimal.NewFromInt(116)),
+				}},
+			},
+		},
+	}}
+
+	dto := handler.toUpstreamProductWithMemberPrice(prod, memberlevelapp.UserPriceBook{}, 7, 1, nil)
+	catBytes, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatalf("marshal catalog dto: %v", err)
+	}
+	catJSON := strings.ToLower(string(catBytes))
+	for _, forbidden := range []string{"cost_price", "effective_cost", "104.97", "profit"} {
+		if strings.Contains(catJSON, forbidden) {
+			t.Fatalf("upstream catalog leaked private field %q in %s", forbidden, catJSON)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Params = gin.Params{{Key: "id", Value: "99"}}
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/v1/upstream/orders/99", nil)
+	ctx.Set(upstreamUserIDKey, uint(7))
+	ctx.Set(upstreamCredentialIDKey, uint(1))
+	handler.GetOrder(ctx)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GetOrder status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	ordJSON := strings.ToLower(rec.Body.String())
+	for _, forbidden := range []string{"cost_price", "effective_cost", "104.97", "profit"} {
+		if strings.Contains(ordJSON, forbidden) {
+			t.Fatalf("upstream order detail leaked private field %q in %s", forbidden, ordJSON)
+		}
+	}
+}
+
+type zeroWalletStub struct{}
+
+func (zeroWalletStub) GetAccount(userID uint) (*walletdomain.Account, error) {
+	return &walletdomain.Account{UserID: userID, Balance: money.FromDecimal(decimal.Zero)}, nil
+}
+
+func TestUpstreamSecurityHiddenSKUPriceZeroWalletAndCallbackSSRF(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	// 1. 隐藏的零售专供低价 SKU (upstream_enabled=false, ¥9.90) 不得污染开放商品父级价格
+	prod := productdomain.Product{
+		ID:              18,
+		Slug:            "claude-pro",
+		IsActive:        true,
+		UpstreamEnabled: true,
+		PriceAmount:     money.FromDecimal(decimal.RequireFromString("9.90")),
+		SKUs: []productdomain.ProductSKU{
+			{
+				ID:              101,
+				ProductID:       18,
+				SKUCode:         "HIDDEN-TRIAL",
+				IsActive:        true,
+				UpstreamEnabled: false,
+				PriceAmount:     money.FromDecimal(decimal.RequireFromString("9.90")),
+			},
+			{
+				ID:              102,
+				ProductID:       18,
+				SKUCode:         "CLAUDE-PRO-1M",
+				IsActive:        true,
+				UpstreamEnabled: true,
+				PriceAmount:     money.FromDecimal(decimal.NewFromInt(138)),
+			},
+		},
+	}
+	h := &Handler{Dependencies: Dependencies{
+		SupplyPool: stubAgentPool{agentTierPrice: decimal.NewFromInt(135), hasTier: true},
+	}}
+	dto := h.toUpstreamProductWithMemberPrice(prod, memberlevelapp.UserPriceBook{}, 7, 1, nil)
+	if len(dto.SKUs) != 1 || dto.OriginalPrice != "138.00" || dto.PriceAmount != "135.00" {
+		t.Fatalf("hidden SKU leaked onto parent product pricing: original=%s price=%s skus=%d", dto.OriginalPrice, dto.PriceAmount, len(dto.SKUs))
+	}
+
+	// 2. 0 余额账户前置拦截：不落库创建订单、不锁定任何库存
+	orders := &idempotencyOrders{}
+	payments := &countingPayments{}
+	orderHandler := &Handler{Dependencies: Dependencies{
+		ProductRepository: formTestProducts{productdomain.Product{ID: 18, IsActive: true, UpstreamEnabled: true, FulfillmentType: constants.FulfillmentTypeAuto}},
+		SKUs:              formTestSKUs{},
+		Wallet:            zeroWalletStub{},
+		Orders:            orders,
+		Payments:          payments,
+		DownstreamRefs:    &idempotencyRefs{refs: map[string]*downstreamcallbackdomain.OrderRef{}},
+		Settings:          formTestSettings{},
+	}}
+	rec := postDownstreamOrder(orderHandler, "ZERO-BAL-1")
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("expected 402 for zero wallet balance, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if orders.created != 0 || payments.calls.Load() != 0 {
+		t.Fatalf("zero balance account must not create order or touch stock, got orders=%d payments=%d", orders.created, payments.calls.Load())
+	}
+
+	// 3. callback_url 输入层 SSRF 防御覆盖 IPv4-mapped IPv6、CGNAT、内网后缀及嵌入凭据
+	badCallbacks := []string{
+		"http://[::ffff:127.0.0.1]:18081/status",
+		"http://100.64.1.2/callback",
+		"http://0.0.0.1/callback",
+		"http://redis.internal:6379/cb",
+		"http://host.local/cb",
+		"https://user:secret@agent.example.com/cb",
+		"ftp://agent.example.com/cb",
+	}
+	for _, bad := range badCallbacks {
+		if err := validateCallbackURL(bad); err == nil {
+			t.Fatalf("validateCallbackURL must reject %q", bad)
+		}
+	}
+	if err := validateCallbackURL("https://shop.agent-example.com/api/v1/upstream/callback"); err != nil {
+		t.Fatalf("validateCallbackURL rejected valid public https url: %v", err)
 	}
 }

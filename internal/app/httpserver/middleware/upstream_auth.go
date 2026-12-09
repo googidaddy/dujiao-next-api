@@ -3,6 +3,7 @@ package middleware
 import (
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	apicredentialcontract "github.com/dujiao-next/internal/modules/apicredential/contract"
@@ -53,7 +54,7 @@ func UpstreamAPIAuthMiddleware(credRepo UpstreamCredentialStore) gin.HandlerFunc
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"ok": false, "error_code": "internal_error", "error_message": "internal error"})
 			return
 		}
-		if cred == nil || cred.Status != constants.ApiCredentialStatusApproved || !cred.IsActive {
+		if cred == nil || cred.Status != constants.ApiCredentialStatusApproved || !cred.IsActive || strings.TrimSpace(cred.ApiSecret) == "" {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"ok": false, "error_code": "invalid_api_key", "error_message": "api key is invalid or disabled"})
 			return
 		}

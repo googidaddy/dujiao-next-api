@@ -354,6 +354,7 @@ export interface SupplyPoolLocalSKUView {
   upstream_enabled?: boolean
   is_active: boolean
   auto_stock_available: number
+  manual_stock_total?: number
 }
 
 export interface SupplyPoolLocalProductView {
@@ -504,6 +505,181 @@ export interface ProductAgentMatrixView {
   product: SupplyPoolLocalProductView
   tiers: AgentTier[]
   items: ProductAgentSKUMatrixRow[]
+}
+
+export type AgentOperationsWindow = 'today' | '7d' | '30d' | 'all'
+
+export interface AgentTierCountItem {
+  tier_id: number
+  slug: string
+  name: Record<string, string>
+  count: number
+}
+
+export interface AgentOpsKPI {
+  window: string
+  net_gmv: string
+  site_share_pct: string
+  valid_order_count: number
+  refund_order_count: number
+  net_profit: string
+  profit_margin_pct: string
+  total_wallet_float: string
+  low_balance_agent_count: number
+  active_buyer_count: number
+  approved_agent_count: number
+  dormant_agent_count: number
+  callback_success_pct: string
+  tier_distribution: AgentTierCountItem[]
+}
+
+export interface AgentOpsTopSKU {
+  product_id: number
+  sku_id: number
+  sku_code: string
+  product_title: Record<string, string>
+  spec_values: Record<string, string>
+  order_count: number
+  units: number
+  net_gmv: string
+  net_profit: string
+}
+
+export interface AgentOpsLowBalanceSignal {
+  credential_id: number
+  user_id: number
+  display_name: string
+  email: string
+  wallet_balance: string
+  daily_avg_7d: string
+  orders_7d: number
+}
+
+export interface AgentOpsPendingManualSignal {
+  order_id: number
+  order_no: string
+  credential_id: number
+  user_id: number
+  agent_email: string
+  product_title: Record<string, string>
+  spec_values: Record<string, string>
+  amount: string
+  paid_at?: string
+}
+
+export interface AgentOpsNearUpgradeSignal {
+  credential_id: number
+  user_id: number
+  display_name: string
+  email: string
+  progress_basis: string
+  next_tier_name: Record<string, string>
+  next_tier_threshold: string
+  remaining_amount: string
+  progress_pct: number
+}
+
+export interface AgentOpsSignals {
+  low_balance_agents: AgentOpsLowBalanceSignal[]
+  pending_manual_orders: AgentOpsPendingManualSignal[]
+  pending_manual_total: number
+  near_upgrade_agents: AgentOpsNearUpgradeSignal[]
+}
+
+export interface AgentOpsSKUTag {
+  sku_id: number
+  product_title: Record<string, string>
+  spec_values: Record<string, string>
+  sku_code: string
+  units: number
+}
+
+export interface AgentOpsLedgerRow {
+  id: number
+  user_id: number
+  display_name: string
+  email: string
+  api_key: string
+  status: string
+  is_active: boolean
+  ip_whitelist: string[]
+  override_agent_tier_id?: number | null
+  approved_at?: string
+  created_at: string
+  last_used_at?: string
+  effective_tier_id: number
+  effective_tier_name: Record<string, string>
+  is_tier_locked: boolean
+  next_tier_name?: Record<string, string>
+  next_tier_threshold?: string
+  progress_basis: string
+  remaining_to_next?: string
+  progress_pct: number
+  wallet_balance: string
+  total_spent: string
+  total_recharged: string
+  is_low_balance: boolean
+  is_dormant: boolean
+  window_orders: number
+  window_refund_orders: number
+  window_net_gmv: string
+  window_net_profit: string
+  window_margin_pct: string
+  all_time_orders: number
+  all_time_net_gmv: string
+  orders_7d: number
+  last_order_at?: string
+  top_sku_tags: AgentOpsSKUTag[]
+}
+
+export interface AgentOperationsOverview {
+  kpi: AgentOpsKPI
+  top_skus: AgentOpsTopSKU[]
+  signals: AgentOpsSignals
+  agents: AgentOpsLedgerRow[]
+}
+
+export interface AgentOpsDailyPoint {
+  date: string
+  orders: number
+  net_gmv: string
+}
+
+export interface AgentOpsSKUBreakdown {
+  product_id: number
+  sku_id: number
+  sku_code: string
+  product_title: Record<string, string>
+  spec_values: Record<string, string>
+  orders: number
+  units: number
+  avg_unit_price: string
+  net_gmv: string
+  net_profit: string
+}
+
+export interface AgentOpsRecentOrder {
+  order_id: number
+  order_no: string
+  downstream_order_no?: string
+  product_title: Record<string, string>
+  spec_values: Record<string, string>
+  quantity: number
+  net_amount: string
+  status: string
+  callback_status: string
+  paid_at?: string
+  created_at: string
+}
+
+export interface AgentOperationDetail {
+  agent: AgentOpsLedgerRow
+  orders_30d: number
+  net_gmv_30d: string
+  net_profit_30d: string
+  trend_14d: AgentOpsDailyPoint[]
+  sku_breakdown: AgentOpsSKUBreakdown[]
+  recent_orders: AgentOpsRecentOrder[]
 }
 
 export interface SaveAgentTierPayload {
@@ -910,6 +1086,10 @@ export const adminAPI = {
   batchSetProductsAgentExposure: (data: { product_ids: number[]; upstream_enabled: boolean }) =>
     api.post('/admin/supply-pool/agent-exposure/batch', data),
   getOrderTrace: (orderId: number) => api.get(`/admin/supply-pool/order-trace/${orderId}`),
+  getAgentOperations: (params?: { window?: AgentOperationsWindow }) =>
+    api.get('/admin/supply-pool/agent-operations', { params }),
+  getAgentOperationDetail: (credentialId: number) =>
+    api.get(`/admin/supply-pool/agent-operations/${credentialId}`),
   getApiCredentialPolicy: () => api.get('/admin/supply-pool/credential-policy'),
   saveApiCredentialPolicy: (data: { min_spend_or_recharge_amount: number; api_doc_url: string }) =>
     api.put('/admin/supply-pool/credential-policy', data),

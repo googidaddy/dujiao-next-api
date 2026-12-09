@@ -39,6 +39,8 @@ type SupplyPoolUseCase interface {
 	SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool) error
 	BatchSetProductsUpstreamEnabled(productIDs []uint, enabled bool) (int64, error)
 	GetOrderTrace(orderID uint) (*supplypoolcontract.OrderTraceView, error)
+	GetAgentOperationsOverview(window string) (*supplypoolcontract.AgentOperationsOverview, error)
+	GetAgentOperationDetail(credentialID uint) (*supplypoolcontract.AgentOperationDetail, error)
 	GetApiCredentialPolicy() (settingsintegration.ApiCredentialConfig, error)
 	SaveApiCredentialPolicy(minSpendOrRecharge decimal.Decimal, apiDocURL string) (settingsintegration.ApiCredentialConfig, error)
 }
@@ -634,6 +636,34 @@ func (h *AdminHandler) GetOrderTrace(c *gin.Context) {
 		return
 	}
 	response.Success(c, trace)
+}
+
+func (h *AdminHandler) GetAgentOperations(c *gin.Context) {
+	window := c.DefaultQuery("window", "7d")
+	overview, err := h.service.GetAgentOperationsOverview(window)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, overview)
+}
+
+func (h *AdminHandler) GetAgentOperationDetail(c *gin.Context) {
+	credentialID, err := ginutil.ParseParamUint(c, "credential_id")
+	if err != nil || credentialID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	detail, err := h.service.GetAgentOperationDetail(credentialID)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	if detail == nil {
+		ginutil.RespondError(c, response.CodeNotFound, "error.api_credential_not_found", nil)
+		return
+	}
+	response.Success(c, detail)
 }
 
 func (h *AdminHandler) GetCredentialPolicy(c *gin.Context) {

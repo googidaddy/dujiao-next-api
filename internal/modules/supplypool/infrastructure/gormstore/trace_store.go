@@ -116,7 +116,7 @@ func (b *Bridge) GetAgentBuyerContext(userID, credentialID uint) (*supplypoolcon
 		var cred apicredentialdomain.ApiCredential
 		var err error
 		if credentialID > 0 {
-			err = b.db.Where("id = ? AND deleted_at IS NULL", credentialID).First(&cred).Error
+			err = b.db.Where("id = ? AND user_id = ? AND deleted_at IS NULL", credentialID, userID).First(&cred).Error
 		} else {
 			err = b.db.Where("user_id = ? AND deleted_at IS NULL", userID).First(&cred).Error
 		}

@@ -3,6 +3,7 @@ package application_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/dujiao-next/internal/constants"
 	apicredentialapp "github.com/dujiao-next/internal/modules/apicredential/application"
@@ -293,10 +294,27 @@ func TestAgentTiersDynamicPricingThresholdAndOrderTrace(t *testing.T) {
 	if grantedVIP.Status != constants.ApiCredentialStatusApproved || !grantedVIP.IsActive {
 		t.Fatalf("expected granted credential approved and active, got %+v", grantedVIP)
 	}
+	if len(grantedVIP.ApiSecret) != 128 {
+		t.Fatalf("expected GrantByAdmin to initialize 128-hex-char CSPRNG secret (never empty), got len=%d", len(grantedVIP.ApiSecret))
+	}
 	pVIP, _, nameVIP, _ := poolSvc.ResolveAgentOrderPrice(uZero.ID, grantedVIP.ID, prod.ID, sku.ID, decimal.NewFromInt(12), decimal.Zero, false)
 	if pVIP.StringFixed(2) != "7.10" || nameVIP != "满5万总代" { // 6.50 + 0.60 = 7.10
 		t.Fatalf("zero-balance locked VIP agent want 7.10/满5万总代, got %s/%s", pVIP.StringFixed(2), nameVIP)
 	}
+	// 跨用户凭证防越权：u1 不能传入 uZero 的 grantedVIP.ID 借用总代锁定价
+	pCross, _, nameCross, _ := poolSvc.ResolveAgentOrderPrice(u1.ID, grantedVIP.ID, prod.ID, sku.ID, decimal.NewFromInt(12), decimal.Zero, false)
+	if pCross.StringFixed(2) != "12.00" || nameCross != "" {
+		t.Fatalf("mismatched user/credential must fall back to retail 12.00, got %s/%s", pCross.StringFixed(2), nameCross)
+	}
+	// 停用凭证后立即收回代理阶梯折扣
+	if err := credSvc.SetActive(grantedVIP.ID, false); err != nil {
+		t.Fatalf("disable granted credential: %v", err)
+	}
+	pDisabled, _, _, _ := poolSvc.ResolveAgentOrderPrice(uZero.ID, grantedVIP.ID, prod.ID, sku.ID, decimal.NewFromInt(12), decimal.Zero, false)
+	if pDisabled.StringFixed(2) != "12.00" {
+		t.Fatalf("disabled credential must fall back to retail 12.00, got %s", pDisabled.StringFixed(2))
+	}
+	_ = credSvc.SetActive(grantedVIP.ID, true)
 
 	// 3. 验证「上游 -> 我 -> 下游代理」全链路拓扑与竞标决策快照
 	ord := &orderdomain.Order{
@@ -346,5 +364,93 @@ func TestAgentTiersDynamicPricingThresholdAndOrderTrace(t *testing.T) {
 	}
 	if traceView.NetProfit != "2.40" { // 15.40 - (6.50 * 2) = 2.40
 		t.Fatalf("expected net profit 2.40, got %s", traceView.NetProfit)
+	}
+
+	// 4. 验证人工发货商品在定价矩阵中的可见库存读取 ManualStockTotal (修复显示 0 的问题)
+	manualProd := &productdomain.Product{
+		CategoryID: 1, Slug: "claude-pro-max", TitleJSON: jsonmap.JSON{"zh-CN": "Claude Pro 订阅"},
+		PriceAmount: money.FromDecimal(decimal.NewFromInt(138)), FulfillmentType: constants.FulfillmentTypeManual,
+		UpstreamEnabled: true, IsActive: true,
+	}
+	db.Create(manualProd)
+	manualSKU := &productdomain.ProductSKU{
+		ProductID: manualProd.ID, SKUCode: "CLAUDE-PRO-1M", SpecValuesJSON: jsonmap.JSON{"zh-CN": "Claude Pro 1个月"},
+		PriceAmount: money.FromDecimal(decimal.NewFromInt(138)), CostPriceAmount: money.FromDecimal(decimal.NewFromInt(125)),
+		ManualStockTotal: 977, UpstreamEnabled: true, IsActive: true,
+	}
+	db.Create(manualSKU)
+
+	matrixView, err := poolSvc.GetProductAgentMatrix(manualProd.ID)
+	if err != nil || matrixView == nil || len(matrixView.Items) != 1 {
+		t.Fatalf("get manual product matrix failed: view=%+v err=%v", matrixView, err)
+	}
+	if matrixView.Items[0].VisibleStock != 977 || matrixView.Items[0].Unlimited {
+		t.Fatalf("expected manual product matrix visible_stock=977 unlimited=false, got stock=%d unlimited=%v",
+			matrixView.Items[0].VisibleStock, matrixView.Items[0].Unlimited)
+	}
+
+	// 5. 验证代理汇总经营看板 (GetAgentOperationsOverview) 与单代理深度画像 (GetAgentOperationDetail)
+	if err := db.Exec(`CREATE TABLE IF NOT EXISTS wallet_accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, balance DECIMAL(20,2) NOT NULL DEFAULT 0, deleted_at DATETIME)`).Error; err != nil {
+		t.Fatalf("create wallet_accounts table: %v", err)
+	}
+	// u1 余额 86.00 (< 200 且近 7 日有拿货 -> 触发余额偏低信号)，uZero 余额 0.00 但 0 单 -> 不误报余额偏低
+	db.Exec(`INSERT INTO wallet_accounts (user_id, balance) VALUES (?, ?), (?, ?)`, u1.ID, "86.00", uZero.ID, "0.00")
+
+	nowPaid := time.Now()
+	db.Model(ord).Update("paid_at", &nowPaid)
+
+	// 再加一笔待人工发货的 Claude Pro 代理单 (售价 133.00，硬成本 125.00，毛利 8.00)
+	manualOrd := &orderdomain.Order{
+		OrderNo:     "DJ-MANUAL-002",
+		UserID:      u1.ID,
+		Status:      constants.OrderStatusPaid,
+		Currency:    "CNY",
+		TotalAmount: money.FromDecimal(decimal.RequireFromString("133.00")),
+		PaidAt:      &nowPaid,
+	}
+	db.Create(manualOrd)
+	db.Create(&orderdomain.OrderItem{
+		OrderID:         manualOrd.ID,
+		ProductID:       manualProd.ID,
+		SKUID:           manualSKU.ID,
+		TitleJSON:       manualProd.TitleJSON,
+		UnitPrice:       money.FromDecimal(decimal.RequireFromString("133.00")),
+		CostPrice:       money.FromDecimal(decimal.Zero), // 模拟历史未快照成本，自动回退读取 SKU CostPriceAmount (125.00)
+		TotalPrice:      money.FromDecimal(decimal.RequireFromString("133.00")),
+		Quantity:        1,
+		FulfillmentType: constants.FulfillmentTypeManual,
+	})
+	db.Create(&downstreamcallbackdomain.OrderRef{
+		OrderID:           manualOrd.ID,
+		ApiCredentialID:   approved.ID,
+		DownstreamOrderNo: "DS-CLAUDE-001",
+		CallbackStatus:    downstreamcallbackdomain.StatusPending,
+	})
+
+	opsOverview, err := poolSvc.GetAgentOperationsOverview("7d")
+	if err != nil || opsOverview == nil {
+		t.Fatalf("get agent operations overview failed: %v", err)
+	}
+	// 总净拿货 = 15.40 + 133.00 = 148.40；总毛利 = 2.40 + (133.00 - 125.00) = 10.40
+	if opsOverview.KPI.NetGMV != "148.40" || opsOverview.KPI.NetProfit != "10.40" || opsOverview.KPI.ValidOrderCount != 2 {
+		t.Fatalf("unexpected ops KPI: %+v", opsOverview.KPI)
+	}
+	if opsOverview.KPI.ActiveBuyerCount != 1 || opsOverview.KPI.ApprovedAgentCount != 2 || opsOverview.KPI.LowBalanceAgentCount != 1 {
+		t.Fatalf("expected active=1 approved=2 lowBal=1 (zero-order test account excluded), got %+v", opsOverview.KPI)
+	}
+	if opsOverview.Signals.PendingManualTotal != 1 || len(opsOverview.Signals.LowBalanceAgents) != 1 {
+		t.Fatalf("expected 1 pending manual order and 1 low balance signal, got %+v", opsOverview.Signals)
+	}
+	if len(opsOverview.TopSKUs) != 2 {
+		t.Fatalf("expected 2 top SKUs, got %+v", opsOverview.TopSKUs)
+	}
+
+	opsDetail, err := poolSvc.GetAgentOperationDetail(approved.ID)
+	if err != nil || opsDetail == nil {
+		t.Fatalf("get agent operation detail failed: %v", err)
+	}
+	if len(opsDetail.Trend14d) != 14 || len(opsDetail.SKUBreakdown) != 2 || len(opsDetail.RecentOrders) != 2 {
+		t.Fatalf("unexpected agent operation detail structure: trend=%d skus=%d orders=%d",
+			len(opsDetail.Trend14d), len(opsDetail.SKUBreakdown), len(opsDetail.RecentOrders))
 	}
 }

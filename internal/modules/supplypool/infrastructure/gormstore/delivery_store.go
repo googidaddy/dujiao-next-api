@@ -113,16 +113,17 @@ func (b *Bridge) GetProductWithSKUs(productID uint) (*supplypoolcontract.LocalPr
 		DeletedAt            gorm.DeletedAt         `gorm:"index"`
 	}
 	type skuRecord struct {
-		ID              uint                   `gorm:"primarykey"`
-		ProductID       uint                   `gorm:"column:product_id"`
-		SKUCode         string                 `gorm:"column:sku_code"`
-		SpecValuesJSON  map[string]interface{} `gorm:"column:spec_values_json;serializer:json"`
-		PriceAmount     money.Amount           `gorm:"column:price_amount"`
-		CostPriceAmount money.Amount           `gorm:"column:cost_price_amount"`
-		UpstreamEnabled bool                   `gorm:"column:upstream_enabled"`
-		IsActive        bool                   `gorm:"column:is_active"`
-		SortOrder       int                    `gorm:"column:sort_order"`
-		DeletedAt       gorm.DeletedAt         `gorm:"index"`
+		ID               uint                   `gorm:"primarykey"`
+		ProductID        uint                   `gorm:"column:product_id"`
+		SKUCode          string                 `gorm:"column:sku_code"`
+		SpecValuesJSON   map[string]interface{} `gorm:"column:spec_values_json;serializer:json"`
+		PriceAmount      money.Amount           `gorm:"column:price_amount"`
+		CostPriceAmount  money.Amount           `gorm:"column:cost_price_amount"`
+		UpstreamEnabled  bool                   `gorm:"column:upstream_enabled"`
+		IsActive         bool                   `gorm:"column:is_active"`
+		ManualStockTotal int                    `gorm:"column:manual_stock_total"`
+		SortOrder        int                    `gorm:"column:sort_order"`
+		DeletedAt        gorm.DeletedAt         `gorm:"index"`
 	}
 
 	var prod productRecord
@@ -172,6 +173,7 @@ func (b *Bridge) GetProductWithSKUs(productID uint) (*supplypoolcontract.LocalPr
 			UpstreamEnabled:    s.UpstreamEnabled,
 			IsActive:           s.IsActive,
 			AutoStockAvailable: autoCounts[s.ID],
+			ManualStockTotal:   s.ManualStockTotal,
 		})
 	}
 	return view, nil
@@ -179,14 +181,15 @@ func (b *Bridge) GetProductWithSKUs(productID uint) (*supplypoolcontract.LocalPr
 
 func (b *Bridge) GetSKUByID(skuID uint) (*supplypoolcontract.LocalSKUView, error) {
 	type skuRecord struct {
-		ID              uint                   `gorm:"primarykey"`
-		ProductID       uint                   `gorm:"column:product_id"`
-		SKUCode         string                 `gorm:"column:sku_code"`
-		SpecValuesJSON  map[string]interface{} `gorm:"column:spec_values_json;serializer:json"`
-		PriceAmount     money.Amount           `gorm:"column:price_amount"`
-		CostPriceAmount money.Amount           `gorm:"column:cost_price_amount"`
-		UpstreamEnabled bool                   `gorm:"column:upstream_enabled"`
-		IsActive        bool                   `gorm:"column:is_active"`
+		ID               uint                   `gorm:"primarykey"`
+		ProductID        uint                   `gorm:"column:product_id"`
+		SKUCode          string                 `gorm:"column:sku_code"`
+		SpecValuesJSON   map[string]interface{} `gorm:"column:spec_values_json;serializer:json"`
+		PriceAmount      money.Amount           `gorm:"column:price_amount"`
+		CostPriceAmount  money.Amount           `gorm:"column:cost_price_amount"`
+		UpstreamEnabled  bool                   `gorm:"column:upstream_enabled"`
+		IsActive         bool                   `gorm:"column:is_active"`
+		ManualStockTotal int                    `gorm:"column:manual_stock_total"`
 	}
 	var s skuRecord
 	if err := b.db.Table("product_skus").Where("id = ? AND deleted_at IS NULL", skuID).First(&s).Error; err != nil {
@@ -206,6 +209,7 @@ func (b *Bridge) GetSKUByID(skuID uint) (*supplypoolcontract.LocalSKUView, error
 		UpstreamEnabled:    s.UpstreamEnabled,
 		IsActive:           s.IsActive,
 		AutoStockAvailable: autoCnt,
+		ManualStockTotal:   s.ManualStockTotal,
 	}, nil
 }
 

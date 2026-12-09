@@ -83,3 +83,18 @@ func TestParseTimestamp(t *testing.T) {
 		t.Fatal("expected error for non-numeric string")
 	}
 }
+
+func TestVerifyRejectsEmptySecretOrEmptySignature(t *testing.T) {
+	ts := time.Now().Unix()
+	body := []byte(`{"sku_id":1}`)
+	emptyKeySig := Sign("", "POST", "/api/v1/upstream/orders", ts, body)
+	if Verify("", "POST", "/api/v1/upstream/orders", emptyKeySig, ts, body) {
+		t.Fatal("Verify must reject empty secret even if signed with empty HMAC key")
+	}
+	if Verify("   ", "POST", "/api/v1/upstream/orders", emptyKeySig, ts, body) {
+		t.Fatal("Verify must reject whitespace-only secret")
+	}
+	if Verify("real-secret", "POST", "/api/v1/upstream/orders", "", ts, body) {
+		t.Fatal("Verify must reject empty signature")
+	}
+}

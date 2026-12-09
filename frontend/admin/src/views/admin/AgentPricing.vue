@@ -4,33 +4,44 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
+  BarChart3,
   CheckCircle2,
+  Clock,
   Edit3,
+  ExternalLink,
+  Flame,
   Globe,
   Layers,
   Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
   ShieldCheck,
   Sparkles,
   Trash2,
+  TrendingUp,
   UserPlus,
   Users,
+  Wallet,
 } from 'lucide-vue-next'
 import {
   adminAPI,
+  type AgentOperationDetail,
+  type AgentOperationsOverview,
+  type AgentOperationsWindow,
+  type AgentOpsLedgerRow,
   type ClearAgentTierPriceItemPayload,
   type ProductAgentMatrixView,
   type ProductAgentSKUMatrixRow,
   type SaveAgentTierPriceItemPayload,
 } from '@/api/admin'
-import type { AdminApiCredential, AdminProduct, AdminUser, AgentTier, PooledProductBadge } from '@/api/types'
+import type { AdminProduct, AdminUser, AgentTier, PooledProductBadge } from '@/api/types'
 import ProductSearchCombobox from '@/components/admin/ProductSearchCombobox.vue'
-import IdCell from '@/components/IdCell.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -46,6 +57,7 @@ import { adminUrl } from '@/utils/adminBase'
 import { confirmAction } from '@/utils/confirm'
 import { getLocalizedText } from '@/utils/format'
 import { notifyError, notifySuccess } from '@/utils/notify'
+import { orderStatusClass, orderStatusLabel } from '@/utils/status'
 
 type CellMode = 'inherit' | 'fixed' | 'cost_markup'
 type RoundingMode = 'none' | 'ceil_tenth' | 'ceil_int'
@@ -217,6 +229,9 @@ const submitTierModal = async () => {
     if (selectedProductId.value > 0) {
       await fetchMatrix(selectedProductId.value)
     }
+    if (activeWorkspaceTab.value === 'agents') {
+      await fetchAgentOperations()
+    }
   } catch (err) {
     reportError(err)
   } finally {
@@ -235,6 +250,9 @@ const handleDeleteTier = async (tier: AgentTier) => {
     await fetchTiers()
     if (selectedProductId.value > 0) {
       await fetchMatrix(selectedProductId.value)
+    }
+    if (activeWorkspaceTab.value === 'agents') {
+      await fetchAgentOperations()
     }
   } catch (err) {
     reportError(err)
@@ -651,65 +669,212 @@ const executeBatchExposure = async (enabled: boolean) => {
   }
 }
 
-// ==================== 5. 手动指定开通代理 & 已开通代理管控 ====================
+// ==================== 5. 代理经营与管理视图 (2026 Operations Ledger & Profile) ====================
 const activeWorkspaceTab = ref<'matrix' | 'agents'>(
   route.query.tab === 'agents' ? 'agents' : 'matrix',
 )
 
-const agentsLoading = ref(false)
-const agents = ref<AdminApiCredential[]>([])
-const agentsFilter = ref<'approved' | '__all__'>('approved')
-const agentsSearch = ref('')
+type OpsQuickFilter = 'approved' | 'active' | 'low_balance' | 'dormant' | 'other'
+type OpsSortMode = 'gmv' | 'profit' | 'orders' | 'balance_asc'
+
+const opsWindow = ref<AgentOperationsWindow>('7d')
+const opsLoading = ref(false)
+const opsOverview = ref<AgentOperationsOverview | null>(null)
+const opsQuickFilter = ref<OpsQuickFilter>('approved')
+const opsSearch = ref('')
+const opsSort = ref<OpsSortMode>('gmv')
 const savingAgentTierCredId = ref<number | null>(null)
-const agentsPagination = reactive({
-  page: 1,
-  page_size: 20,
-  total: 0,
-  total_page: 1,
-})
+
+const showProfileModal = ref(false)
+const profileLoading = ref(false)
+const profileDetail = ref<AgentOperationDetail | null>(null)
 
 const userDetailLink = (userId: number) => adminUrl(`/users/${userId}`)
+const agentOrdersLink = (userId: number) => adminUrl(`/orders?source_type=agent_api&user_id=${userId}`)
+const pendingManualOrdersLink = computed(() => adminUrl('/orders?source_type=agent_api&status=paid'))
+const orderDetailLink = (orderId: number) => adminUrl(`/orders?order_id=${orderId}`)
 const formatDateTime = (raw?: string) => (raw ? new Date(raw).toLocaleString() : '-')
 
-const fetchAgents = async (page = 1) => {
-  agentsLoading.value = true
+const formatProductSpecLabel = (
+  titleMap?: Record<string, string>,
+  specMap?: Record<string, string>,
+  fallbackCode?: string,
+) => {
+  const title = titleMap && Object.keys(titleMap).length > 0 ? getLocalizedText(titleMap) : ''
+  let spec = ''
+  if (specMap && Object.keys(specMap).length > 0) {
+    const loc = getLocalizedText(specMap)
+    if (loc && loc !== '-') {
+      spec = loc
+    } else {
+      const vals = Object.values(specMap).filter(Boolean)
+      if (vals.length > 0) spec = vals.join(' / ')
+    }
+  }
+  if (title && spec && spec !== title) return `${title} · ${spec}`
+  if (title) return title
+  if (spec) return spec
+  return fallbackCode || '-'
+}
+
+const formatCredStatusLabel = (status: string) => {
+  if (status === 'pending_review') return t('apiCredentials.status.pending_review')
+  if (status === 'rejected') return t('apiCredentials.status.rejected')
+  return t('apiCredentials.status.approved')
+}
+
+const callbackDotClass = (status?: string) => {
+  if (status === 'sent' || status === 'success') return 'bg-emerald-500'
+  if (status === 'failed') return 'bg-red-500'
+  return 'bg-amber-500'
+}
+
+const callbackStatusText = (status?: string) => {
+  if (status === 'sent' || status === 'success') return t('agentPricing.ops.callbackSent')
+  if (status === 'failed') return t('agentPricing.ops.callbackFailed')
+  return t('agentPricing.ops.callbackPending')
+}
+
+const fetchAgentOperations = async () => {
+  opsLoading.value = true
   try {
-    const params: Record<string, unknown> = {
-      page,
-      page_size: agentsPagination.page_size,
-    }
-    if (agentsFilter.value !== '__all__') {
-      params.status = agentsFilter.value
-    }
-    if (agentsSearch.value.trim()) {
-      params.search = agentsSearch.value.trim()
-    }
-    const res = await adminAPI.getApiCredentials(params)
-    agents.value = Array.isArray(res.data?.data) ? res.data.data : []
-    const pg = res.data?.pagination
-    if (pg) {
-      agentsPagination.page = pg.page
-      agentsPagination.page_size = pg.page_size
-      agentsPagination.total = pg.total
-      agentsPagination.total_page = pg.total_page
-    }
+    const res = await adminAPI.getAgentOperations({ window: opsWindow.value })
+    opsOverview.value = res.data?.data || null
   } catch (err) {
     reportError(err)
   } finally {
-    agentsLoading.value = false
+    opsLoading.value = false
   }
 }
 
-const debouncedAgentsSearch = useDebounceFn(() => fetchAgents(1), 280)
+const changeOpsWindow = (w: AgentOperationsWindow) => {
+  if (opsWindow.value === w) return
+  opsWindow.value = w
+  fetchAgentOperations()
+}
+
+const allOpsAgents = computed<AgentOpsLedgerRow[]>(() => opsOverview.value?.agents || [])
+
+const approvedAgentTabCount = computed(() => {
+  if (opsOverview.value?.kpi) return opsOverview.value.kpi.approved_agent_count
+  return allOpsAgents.value.filter((r) => r.status === 'approved' && r.is_active).length
+})
+
+const opsFilterCounts = computed(() => {
+  const list = allOpsAgents.value
+  return {
+    approved: list.filter((r) => r.status === 'approved' && r.is_active).length,
+    active: list.filter((r) => r.status === 'approved' && r.is_active && r.window_orders > 0).length,
+    low_balance: list.filter((r) => r.status === 'approved' && r.is_active && r.is_low_balance).length,
+    dormant: list.filter((r) => r.status === 'approved' && r.is_active && r.is_dormant).length,
+    other: list.filter((r) => r.status !== 'approved' || !r.is_active).length,
+  }
+})
+
+const filteredSortedAgents = computed<AgentOpsLedgerRow[]>(() => {
+  let rows = allOpsAgents.value
+  switch (opsQuickFilter.value) {
+    case 'approved':
+      rows = rows.filter((r) => r.status === 'approved' && r.is_active)
+      break
+    case 'active':
+      rows = rows.filter((r) => r.status === 'approved' && r.is_active && r.window_orders > 0)
+      break
+    case 'low_balance':
+      rows = rows.filter((r) => r.status === 'approved' && r.is_active && r.is_low_balance)
+      break
+    case 'dormant':
+      rows = rows.filter((r) => r.status === 'approved' && r.is_active && r.is_dormant)
+      break
+    case 'other':
+      rows = rows.filter((r) => r.status !== 'approved' || !r.is_active)
+      break
+  }
+
+  const kw = opsSearch.value.trim().toLowerCase()
+  if (kw) {
+    rows = rows.filter(
+      (r) =>
+        (r.display_name || '').toLowerCase().includes(kw) ||
+        (r.email || '').toLowerCase().includes(kw) ||
+        (r.api_key || '').toLowerCase().includes(kw) ||
+        String(r.user_id).includes(kw) ||
+        String(r.id).includes(kw),
+    )
+  }
+
+  return [...rows].sort((a, b) => {
+    if (opsSort.value === 'profit') {
+      const diff = Number(b.window_net_profit) - Number(a.window_net_profit)
+      if (diff !== 0) return diff
+    } else if (opsSort.value === 'orders') {
+      const diff = b.window_orders - a.window_orders
+      if (diff !== 0) return diff
+    } else if (opsSort.value === 'balance_asc') {
+      const diff = Number(a.wallet_balance) - Number(b.wallet_balance)
+      if (diff !== 0) return diff
+    }
+    const gmvDiff = Number(b.window_net_gmv) - Number(a.window_net_gmv)
+    if (gmvDiff !== 0) return gmvDiff
+    const allDiff = Number(b.all_time_net_gmv) - Number(a.all_time_net_gmv)
+    if (allDiff !== 0) return allDiff
+    return b.id - a.id
+  })
+})
+
+const topSkuMaxGmv = computed(() => {
+  const list = opsOverview.value?.top_skus || []
+  let max = 0
+  for (const item of list) {
+    const v = Number(item.net_gmv) || 0
+    if (v > max) max = v
+  }
+  return max > 0 ? max : 1
+})
+
+const hasAnySignal = computed(() => {
+  const sig = opsOverview.value?.signals
+  if (!sig) return false
+  return (
+    (sig.low_balance_agents?.length || 0) > 0 ||
+    (sig.pending_manual_orders?.length || 0) > 0 ||
+    (sig.near_upgrade_agents?.length || 0) > 0
+  )
+})
+
+const openAgentProfileModal = async (credentialId: number) => {
+  showProfileModal.value = true
+  profileLoading.value = true
+  profileDetail.value = null
+  try {
+    const res = await adminAPI.getAgentOperationDetail(credentialId)
+    profileDetail.value = res.data?.data || null
+  } catch (err) {
+    reportError(err)
+    showProfileModal.value = false
+  } finally {
+    profileLoading.value = false
+  }
+}
+
+const profileTrendMaxGmv = computed(() => {
+  const pts = profileDetail.value?.trend_14d || []
+  let max = 0
+  for (const pt of pts) {
+    const v = Number(pt.net_gmv) || 0
+    if (v > max) max = v
+  }
+  return max > 0 ? max : 1
+})
 
 const onWorkspaceTabChange = (val: string | number) => {
   activeWorkspaceTab.value = val === 'agents' ? 'agents' : 'matrix'
   if (activeWorkspaceTab.value === 'agents') {
-    fetchAgents(agentsPagination.page)
+    fetchAgentOperations()
   }
 }
 
-const handleChangeCredAgentTier = async (cred: AdminApiCredential, val: unknown) => {
+const handleChangeCredAgentTier = async (cred: AgentOpsLedgerRow, val: unknown) => {
   const str = String(val || '__auto__')
   const overrideId = str === '__auto__' ? null : Number(str)
   savingAgentTierCredId.value = cred.id
@@ -717,8 +882,8 @@ const handleChangeCredAgentTier = async (cred: AdminApiCredential, val: unknown)
     await adminAPI.updateApiCredentialAgentTier(cred.id, {
       override_agent_tier_id: overrideId && overrideId > 0 ? overrideId : null,
     })
-    cred.override_agent_tier_id = overrideId && overrideId > 0 ? overrideId : null
     notifySuccess(t('apiCredentials.agentTier.updated'))
+    await fetchAgentOperations()
   } catch (err) {
     reportError(err)
   } finally {
@@ -726,7 +891,7 @@ const handleChangeCredAgentTier = async (cred: AdminApiCredential, val: unknown)
   }
 }
 
-const handleToggleCredActive = async (cred: AdminApiCredential) => {
+const handleToggleCredActive = async (cred: AgentOpsLedgerRow) => {
   const msg = cred.is_active
     ? t('apiCredentials.toggle.disableConfirm')
     : t('apiCredentials.toggle.enableConfirm')
@@ -734,32 +899,32 @@ const handleToggleCredActive = async (cred: AdminApiCredential) => {
   if (!ok) return
   try {
     await adminAPI.updateApiCredentialStatus(cred.id, { is_active: !cred.is_active })
-    cred.is_active = !cred.is_active
     notifySuccess(t('apiCredentials.toggle.success'))
+    await fetchAgentOperations()
   } catch (err) {
     reportError(err)
   }
 }
 
-const handleDeleteCred = async (cred: AdminApiCredential) => {
+const handleDeleteCred = async (cred: AgentOpsLedgerRow) => {
   const ok = await confirmAction(t('apiCredentials.delete.confirm'))
   if (!ok) return
   try {
     await adminAPI.deleteApiCredential(cred.id)
     notifySuccess(t('apiCredentials.delete.success'))
-    await fetchAgents(agentsPagination.page)
+    await fetchAgentOperations()
   } catch (err) {
     reportError(err)
   }
 }
 
-const handleLegacyApprove = async (cred: AdminApiCredential) => {
+const handleLegacyApprove = async (cred: AgentOpsLedgerRow) => {
   const ok = await confirmAction(t('apiCredentials.approve.confirm'))
   if (!ok) return
   try {
     await adminAPI.approveApiCredential(cred.id)
     notifySuccess(t('apiCredentials.approve.success'))
-    await fetchAgents(agentsPagination.page)
+    await fetchAgentOperations()
   } catch (err) {
     reportError(err)
   }
@@ -848,7 +1013,8 @@ const submitGrantAgent = async () => {
     notifySuccess(t('agentPricing.messages.agentGranted'))
     showGrantModal.value = false
     activeWorkspaceTab.value = 'agents'
-    await fetchAgents(1)
+    opsQuickFilter.value = 'approved'
+    await fetchAgentOperations()
   } catch (err) {
     reportError(err)
   } finally {
@@ -859,10 +1025,10 @@ const submitGrantAgent = async () => {
 // Modal 4: 代配公网 IP 白名单
 const showIPModal = ref(false)
 const savingIPModal = ref(false)
-const editingIPCred = ref<AdminApiCredential | null>(null)
+const editingIPCred = ref<AgentOpsLedgerRow | null>(null)
 const editingIPText = ref('')
 
-const openIPWhitelistModal = (cred: AdminApiCredential) => {
+const openIPWhitelistModal = (cred: AgentOpsLedgerRow) => {
   editingIPCred.value = cred
   editingIPText.value = Array.isArray(cred.ip_whitelist) ? cred.ip_whitelist.join('\n') : ''
   showIPModal.value = true
@@ -891,7 +1057,7 @@ const submitIPWhitelistModal = async () => {
 }
 
 onMounted(async () => {
-  await Promise.all([fetchPolicy(), fetchTiers(), fetchAgents(1)])
+  await Promise.all([fetchPolicy(), fetchTiers(), fetchAgentOperations()])
   if (selectedProductId.value > 0) {
     await fetchMatrix(selectedProductId.value)
   }
@@ -992,7 +1158,7 @@ onMounted(async () => {
         <div v-if="sortedTiers.length === 0" class="text-xs text-muted-foreground py-4 text-center">
           {{ t('agentPricing.tiersCard.empty') }}
         </div>
-        <div v-else class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div
             v-for="tier in sortedTiers"
             :key="tier.id"
@@ -1052,7 +1218,7 @@ onMounted(async () => {
         </TabsTrigger>
         <TabsTrigger value="agents">
           <Users class="h-3.5 w-3.5 mr-1.5" />
-          {{ t('agentPricing.tabs.agents', { count: agentsPagination.total }) }}
+          {{ t('agentPricing.tabs.agents', { count: approvedAgentTabCount }) }}
         </TabsTrigger>
       </TabsList>
 
@@ -1463,139 +1629,614 @@ onMounted(async () => {
     </div>
       </TabsContent>
 
-      <!-- Tab 2: 已开通代理管控 -->
-      <TabsContent value="agents" class="mt-4">
-        <div class="rounded-xl border bg-card overflow-hidden">
-          <div class="p-4 border-b flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div class="flex flex-wrap items-center gap-2.5">
-              <Select
-                v-model="agentsFilter"
-                @update:model-value="() => fetchAgents(1)"
-              >
-                <SelectTrigger class="h-9 w-[170px] text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="approved">{{ t('agentPricing.agentsTab.filterApproved') }}</SelectItem>
-                  <SelectItem value="__all__">{{ t('agentPricing.agentsTab.filterAll') }}</SelectItem>
-                </SelectContent>
-              </Select>
-              <div class="relative w-full sm:w-64">
-                <Search class="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  v-model="agentsSearch"
-                  class="pl-8 h-9 text-xs"
-                  :placeholder="t('apiCredentials.filters.searchPlaceholder')"
-                  @update:model-value="debouncedAgentsSearch"
-                  @keyup.enter="fetchAgents(1)"
-                />
-              </div>
-              <Button size="sm" variant="outline" @click="fetchAgents(agentsPagination.page)">
-                {{ t('admin.common.refresh') }}
-              </Button>
-            </div>
+      <!-- Tab 2: 代理经营与管理 (2026 Unified Operations Ledger & Profile) -->
+      <TabsContent value="agents" class="mt-4 space-y-4">
+        <!-- Layer 1: Window Switcher & Toolbar -->
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div class="inline-flex items-center rounded-lg border bg-muted/40 p-1 text-xs w-fit">
+            <button
+              v-for="win in (['today', '7d', '30d', 'all'] as AgentOperationsWindow[])"
+              :key="win"
+              type="button"
+              class="rounded-md px-3 py-1.5 font-medium transition-all"
+              :class="
+                opsWindow === win
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
+              @click="changeOpsWindow(win)"
+            >
+              {{
+                win === 'today'
+                  ? t('agentPricing.ops.windowToday')
+                  : win === '7d'
+                    ? t('agentPricing.ops.window7d')
+                    : win === '30d'
+                      ? t('agentPricing.ops.window30d')
+                      : t('agentPricing.ops.windowAll')
+              }}
+            </button>
+          </div>
 
+          <div class="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" :disabled="opsLoading" @click="fetchAgentOperations">
+              <RefreshCw class="h-3.5 w-3.5 mr-1.5" :class="opsLoading ? 'animate-spin' : ''" />
+              {{ t('admin.common.refresh') }}
+            </Button>
             <Button size="sm" @click="openGrantAgentModal">
               <UserPlus class="h-3.5 w-3.5 mr-1.5" />
               {{ t('agentPricing.actions.grantAgent') }}
             </Button>
           </div>
+        </div>
 
-          <TableSkeleton v-if="agentsLoading" :rows="5" :columns="7" />
-          <div v-else-if="agents.length === 0" class="py-12 text-center text-sm text-muted-foreground">
+        <!-- Layer 2: 4 Top Operations KPI Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          <!-- KPI 1: Net GMV & Site Share -->
+          <div class="rounded-xl border bg-card p-4 space-y-2">
+            <div class="flex items-center justify-between text-xs text-muted-foreground">
+              <span class="font-medium">{{ t('agentPricing.ops.kpiNetGmv') }}</span>
+              <TrendingUp class="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            </div>
+            <div class="flex items-baseline gap-2">
+              <span class="text-2xl font-bold font-mono tracking-tight">
+                ¥{{ opsOverview?.kpi?.net_gmv ?? '0.00' }}
+              </span>
+              <Badge variant="secondary" class="text-[11px] font-mono">
+                {{ t('agentPricing.ops.kpiSiteShare', { rate: opsOverview?.kpi?.site_share_pct ?? '0.0' }) }}
+              </Badge>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-muted-foreground">
+              <span>{{ t('agentPricing.ops.kpiValidOrders', { count: opsOverview?.kpi?.valid_order_count ?? 0 }) }}</span>
+              <span v-if="(opsOverview?.kpi?.refund_order_count ?? 0) > 0" class="text-amber-600 dark:text-amber-400">
+                {{ t('agentPricing.ops.kpiRefundOrders', { count: opsOverview?.kpi?.refund_order_count ?? 0 }) }}
+              </span>
+            </div>
+          </div>
+
+          <!-- KPI 2: Net Gross Profit & Blended Margin -->
+          <div class="rounded-xl border bg-card p-4 space-y-2">
+            <div class="flex items-center justify-between text-xs text-muted-foreground">
+              <span class="font-medium">{{ t('agentPricing.ops.kpiNetProfit') }}</span>
+              <BarChart3 class="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <div class="flex items-baseline gap-2">
+              <span class="text-2xl font-bold font-mono tracking-tight text-emerald-600 dark:text-emerald-400">
+                ¥{{ opsOverview?.kpi?.net_profit ?? '0.00' }}
+              </span>
+              <Badge variant="outline" class="text-[11px] font-mono border-emerald-500/30 text-emerald-700 dark:text-emerald-400">
+                {{ t('agentPricing.ops.kpiMarginRate', { rate: opsOverview?.kpi?.profit_margin_pct ?? '0.0' }) }}
+              </Badge>
+            </div>
+            <p class="text-[11px] text-muted-foreground truncate">
+              {{ t('agentPricing.ops.kpiProfitHint') }}
+            </p>
+          </div>
+
+          <!-- KPI 3: Agent Wallet Float & Low Balance Alert -->
+          <div class="rounded-xl border bg-card p-4 space-y-2">
+            <div class="flex items-center justify-between text-xs text-muted-foreground">
+              <span class="font-medium">{{ t('agentPricing.ops.kpiWalletFloat') }}</span>
+              <Wallet class="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            </div>
+            <div class="text-2xl font-bold font-mono tracking-tight">
+              ¥{{ opsOverview?.kpi?.total_wallet_float ?? '0.00' }}
+            </div>
+            <div class="flex items-center justify-between text-[11px]">
+              <button
+                v-if="(opsOverview?.kpi?.low_balance_agent_count ?? 0) > 0"
+                type="button"
+                class="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium hover:underline"
+                @click="opsQuickFilter = 'low_balance'"
+              >
+                <AlertTriangle class="h-3 w-3" />
+                {{ t('agentPricing.ops.kpiLowBalanceAlert', { count: opsOverview?.kpi?.low_balance_agent_count ?? 0 }) }}
+              </button>
+              <span v-else class="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                <CheckCircle2 class="h-3 w-3" />
+                {{ t('agentPricing.ops.kpiWalletHealthy') }}
+              </span>
+            </div>
+          </div>
+
+          <!-- KPI 4: Active Buyers / Approved & Tier Distribution + Webhook Rate -->
+          <div class="rounded-xl border bg-card p-4 space-y-2">
+            <div class="flex items-center justify-between text-xs text-muted-foreground">
+              <span class="font-medium">{{ t('agentPricing.ops.kpiActiveBuyers') }}</span>
+              <Activity class="h-4 w-4 text-violet-600 dark:text-violet-400" />
+            </div>
+            <div class="flex items-baseline justify-between gap-2">
+              <div class="text-2xl font-bold font-mono tracking-tight">
+                {{ opsOverview?.kpi?.active_buyer_count ?? 0 }}
+                <span class="text-sm font-normal text-muted-foreground">
+                  / {{ opsOverview?.kpi?.approved_agent_count ?? 0 }}
+                </span>
+              </div>
+              <span class="text-[11px] font-mono text-muted-foreground">
+                {{ t('agentPricing.ops.kpiCallbackRate', { rate: opsOverview?.kpi?.callback_success_pct ?? '100.0' }) }}
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1 text-[10px]">
+              <span
+                v-for="td in opsOverview?.kpi?.tier_distribution || []"
+                :key="td.tier_id"
+                class="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-muted-foreground"
+              >
+                {{ getLocalizedText(td.name) }}: <strong class="text-foreground">{{ td.count }}</strong>
+              </span>
+              <button
+                v-if="(opsOverview?.kpi?.dormant_agent_count ?? 0) > 0"
+                type="button"
+                class="text-muted-foreground hover:text-foreground hover:underline ml-auto"
+                @click="opsQuickFilter = 'dormant'"
+              >
+                {{ t('agentPricing.ops.kpiDormantCount', { count: opsOverview?.kpi?.dormant_agent_count ?? 0 }) }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 3: Top Picked SKUs & Actionable Signals -->
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          <!-- Left: Top Picked SKUs Horizontal Bars -->
+          <div class="xl:col-span-7 rounded-xl border bg-card p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-semibold flex items-center gap-1.5">
+                  <Flame class="h-4 w-4 text-orange-500" />
+                  {{ t('agentPricing.ops.topSkusTitle') }}
+                </h3>
+                <p class="text-xs text-muted-foreground mt-0.5">{{ t('agentPricing.ops.topSkusSub') }}</p>
+              </div>
+            </div>
+
+            <div
+              v-if="!opsOverview?.top_skus || opsOverview.top_skus.length === 0"
+              class="py-8 text-center text-xs text-muted-foreground"
+            >
+              {{ t('agentPricing.ops.topSkusEmpty') }}
+            </div>
+            <div v-else class="space-y-2.5">
+              <div
+                v-for="(item, idx) in opsOverview.top_skus"
+                :key="item.sku_id"
+                class="space-y-1"
+              >
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="font-mono text-[11px] text-muted-foreground w-4 shrink-0">#{{ idx + 1 }}</span>
+                    <span class="font-medium truncate">
+                      {{ formatProductSpecLabel(item.product_title, item.spec_values, item.sku_code) }}
+                    </span>
+                  </div>
+                  <div class="flex items-center gap-2.5 shrink-0 font-mono text-xs">
+                    <span class="text-muted-foreground text-[11px]">
+                      {{ t('agentPricing.ops.topSkusUnits', { count: item.units, total: item.order_count }) }}
+                    </span>
+                    <span class="font-semibold">¥{{ item.net_gmv }}</span>
+                    <span class="text-emerald-600 dark:text-emerald-400 text-[11px]">
+                      {{ t('agentPricing.ops.topSkusProfit', { amount: item.net_profit }) }}
+                    </span>
+                  </div>
+                </div>
+                <div class="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                  <div
+                    class="h-full rounded-full bg-sky-500/80 transition-all"
+                    :style="{ width: `${Math.max(4, Math.round(((Number(item.net_gmv) || 0) / topSkuMaxGmv) * 100))}%` }"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Actionable Signals -->
+          <div class="xl:col-span-5 rounded-xl border bg-card p-4 space-y-3">
+            <div>
+              <h3 class="text-sm font-semibold flex items-center gap-1.5">
+                <Sparkles class="h-4 w-4 text-amber-500" />
+                {{ t('agentPricing.ops.signalsTitle') }}
+              </h3>
+              <p class="text-xs text-muted-foreground mt-0.5">{{ t('agentPricing.ops.signalsSub') }}</p>
+            </div>
+
+            <div
+              v-if="!hasAnySignal"
+              class="py-8 text-center text-xs text-muted-foreground flex flex-col items-center gap-1.5"
+            >
+              <CheckCircle2 class="h-5 w-5 text-emerald-500" />
+              <span>{{ t('agentPricing.ops.signalsAllClear') }}</span>
+            </div>
+
+            <div v-else class="space-y-2.5 text-xs">
+              <!-- Signal 1: Pending Manual Fulfillment Agent Orders -->
+              <div
+                v-if="(opsOverview?.signals?.pending_manual_orders?.length || 0) > 0"
+                class="rounded-lg border border-sky-500/30 bg-sky-500/5 p-2.5 space-y-1.5"
+              >
+                <div class="flex items-center justify-between">
+                  <span class="font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1">
+                    <Clock class="h-3.5 w-3.5" />
+                    {{
+                      t('agentPricing.ops.signalManualTitle', {
+                        count: opsOverview?.signals?.pending_manual_total ?? 0,
+                      })
+                    }}
+                  </span>
+                  <a
+                    :href="pendingManualOrdersLink"
+                    class="text-[11px] font-medium text-primary hover:underline"
+                  >
+                    {{ t('agentPricing.ops.signalManualAction') }}
+                  </a>
+                </div>
+                <div
+                  v-for="mo in (opsOverview?.signals?.pending_manual_orders || []).slice(0, 3)"
+                  :key="mo.order_id"
+                  class="flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <a
+                    :href="orderDetailLink(mo.order_id)"
+                    class="truncate hover:underline text-foreground font-mono"
+                  >
+                    {{ mo.order_no }} · {{ formatProductSpecLabel(mo.product_title, mo.spec_values) }}
+                  </a>
+                  <span class="font-mono text-muted-foreground shrink-0">¥{{ mo.amount }}</span>
+                </div>
+              </div>
+
+              <!-- Signal 2: Active Agents with Low Wallet Balance (< ¥200) -->
+              <div
+                v-if="(opsOverview?.signals?.low_balance_agents?.length || 0) > 0"
+                class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 space-y-1.5"
+              >
+                <div class="flex items-center justify-between">
+                  <span class="font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                    <AlertTriangle class="h-3.5 w-3.5" />
+                    {{ t('agentPricing.ops.signalLowBalanceTitle') }}
+                  </span>
+                  <button
+                    type="button"
+                    class="text-[11px] font-medium text-primary hover:underline"
+                    @click="opsQuickFilter = 'low_balance'"
+                  >
+                    {{ t('agentPricing.ops.signalLowBalanceAction') }}
+                  </button>
+                </div>
+                <div
+                  v-for="lb in (opsOverview?.signals?.low_balance_agents || []).slice(0, 3)"
+                  :key="lb.credential_id"
+                  class="flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    class="truncate hover:underline text-left text-foreground"
+                    @click="openAgentProfileModal(lb.credential_id)"
+                  >
+                    {{ lb.display_name || lb.email }}
+                  </button>
+                  <span class="font-mono text-amber-700 dark:text-amber-300 shrink-0">
+                    {{ t('agentPricing.ops.signalLowBalanceMeta', { amount: lb.wallet_balance, count: lb.orders_7d }) }}
+                  </span>
+                </div>
+              </div>
+
+              <!-- Signal 3: Near Next Tier Upgrade (>= 75%) -->
+              <div
+                v-if="(opsOverview?.signals?.near_upgrade_agents?.length || 0) > 0"
+                class="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2.5 space-y-1.5"
+              >
+                <div class="font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                  <TrendingUp class="h-3.5 w-3.5" />
+                  {{ t('agentPricing.ops.signalNearUpgradeTitle') }}
+                </div>
+                <div
+                  v-for="nu in (opsOverview?.signals?.near_upgrade_agents || []).slice(0, 3)"
+                  :key="nu.credential_id"
+                  class="flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    class="truncate hover:underline text-left text-foreground"
+                    @click="openAgentProfileModal(nu.credential_id)"
+                  >
+                    {{ nu.display_name || nu.email }}
+                  </button>
+                  <span class="font-mono text-emerald-700 dark:text-emerald-300 shrink-0">
+                    {{
+                      t('agentPricing.ops.signalNearUpgradeMeta', {
+                        tier: getLocalizedText(nu.next_tier_name),
+                        amount: nu.remaining_amount,
+                        rate: nu.progress_pct,
+                      })
+                    }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Layer 4: Agent Operations Ledger Table -->
+        <div class="rounded-xl border bg-card overflow-hidden">
+          <div class="p-4 border-b flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <!-- Quick Filter Pills -->
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                v-for="pill in ([
+                  { key: 'approved', label: t('agentPricing.ops.filterApproved', { count: opsFilterCounts.approved }) },
+                  { key: 'active', label: t('agentPricing.ops.filterActive', { count: opsFilterCounts.active }) },
+                  { key: 'low_balance', label: t('agentPricing.ops.filterLowBalance', { count: opsFilterCounts.low_balance }) },
+                  { key: 'dormant', label: t('agentPricing.ops.filterDormant', { count: opsFilterCounts.dormant }) },
+                  { key: 'other', label: t('agentPricing.ops.filterOther', { count: opsFilterCounts.other }) },
+                ] as { key: OpsQuickFilter; label: string }[])"
+                :key="pill.key"
+                type="button"
+                class="rounded-full border px-3 py-1 text-xs transition-colors"
+                :class="
+                  opsQuickFilter === pill.key
+                    ? 'border-primary bg-primary/10 text-primary font-medium'
+                    : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                "
+                @click="opsQuickFilter = pill.key"
+              >
+                {{ pill.label }}
+              </button>
+            </div>
+
+            <!-- Search & Sort -->
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="relative w-full sm:w-56">
+                <Search class="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  v-model="opsSearch"
+                  class="pl-8 h-9 text-xs"
+                  :placeholder="t('apiCredentials.filters.searchPlaceholder')"
+                />
+              </div>
+              <Select v-model="opsSort">
+                <SelectTrigger class="h-9 w-[185px] text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="gmv">{{ t('agentPricing.ops.sortGmv') }}</SelectItem>
+                  <SelectItem value="profit">{{ t('agentPricing.ops.sortProfit') }}</SelectItem>
+                  <SelectItem value="orders">{{ t('agentPricing.ops.sortOrders') }}</SelectItem>
+                  <SelectItem value="balance_asc">{{ t('agentPricing.ops.sortBalanceAsc') }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <TableSkeleton v-if="opsLoading && !opsOverview" :rows="5" :columns="7" />
+          <div
+            v-else-if="filteredSortedAgents.length === 0"
+            class="py-12 text-center text-sm text-muted-foreground"
+          >
             {{ t('agentPricing.agentsTab.empty') }}
           </div>
           <div v-else class="overflow-x-auto">
             <table class="w-full text-sm">
               <thead class="border-b bg-muted/40 text-left text-xs font-medium text-muted-foreground">
                 <tr>
-                  <th class="p-3">{{ t('apiCredentials.columns.id') }}</th>
-                  <th class="p-3 min-w-[180px]">{{ t('apiCredentials.columns.user') }}</th>
-                  <th class="p-3 min-w-[130px]">{{ t('apiCredentials.columns.apiKey') }}</th>
-                  <th class="p-3 min-w-[180px]">{{ t('apiCredentials.columns.agentTier') }}</th>
-                  <th class="p-3 min-w-[130px]">{{ t('apiCredentials.columns.ipWhitelist') }}</th>
-                  <th class="p-3 min-w-[90px]">{{ t('apiCredentials.columns.isActive') }}</th>
-                  <th class="p-3 min-w-[140px]">{{ t('apiCredentials.columns.lastUsedAt') }}</th>
-                  <th class="p-3 text-right min-w-[150px]">{{ t('apiCredentials.columns.actions') }}</th>
+                  <th class="p-3 min-w-[200px]">{{ t('agentPricing.ops.colAgent') }}</th>
+                  <th class="p-3 min-w-[190px]">{{ t('agentPricing.ops.colTierProgress') }}</th>
+                  <th class="p-3 min-w-[155px]">{{ t('agentPricing.ops.colWallet') }}</th>
+                  <th class="p-3 min-w-[145px]">{{ t('agentPricing.ops.colWindowPerf') }}</th>
+                  <th class="p-3 min-w-[200px]">{{ t('agentPricing.ops.colProfitSkus') }}</th>
+                  <th class="p-3 min-w-[155px]">{{ t('agentPricing.ops.colActivity') }}</th>
+                  <th class="p-3 text-right min-w-[200px]">{{ t('agentPricing.ops.colActions') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y">
-                <tr v-for="cred in agents" :key="cred.id" class="hover:bg-muted/20">
-                  <td class="p-3"><IdCell :value="cred.id" /></td>
-                  <td class="p-3 text-xs">
-                    <div class="font-medium text-foreground">{{ cred.user?.display_name || '-' }}</div>
-                    <div class="text-muted-foreground break-all">{{ cred.user?.email || '-' }}</div>
-                    <div class="text-muted-foreground mt-0.5">
-                      ID:
+                <tr
+                  v-for="cred in filteredSortedAgents"
+                  :key="cred.id"
+                  class="hover:bg-muted/20 align-top"
+                  :class="!cred.is_active ? 'opacity-65' : ''"
+                >
+                  <!-- Col 1: Agent Identity & API Key + IP Whitelist Badge -->
+                  <td class="p-3 text-xs space-y-1">
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        class="font-semibold text-foreground hover:text-primary hover:underline text-left"
+                        @click="openAgentProfileModal(cred.id)"
+                      >
+                        {{ cred.display_name || cred.email || `#${cred.user_id}` }}
+                      </button>
+                      <Badge v-if="!cred.is_active" variant="outline" class="text-[10px] px-1.5 py-0">
+                        OFF
+                      </Badge>
+                      <Badge
+                        v-if="cred.status !== 'approved'"
+                        variant="secondary"
+                        class="text-[10px] px-1.5 py-0"
+                      >
+                        {{ formatCredStatusLabel(cred.status) }}
+                      </Badge>
+                    </div>
+                    <div class="text-muted-foreground break-all">{{ cred.email || '-' }}</div>
+                    <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
                       <a
                         :href="userDetailLink(cred.user_id)"
                         target="_blank"
                         rel="noopener"
-                        class="font-mono text-primary underline-offset-4 hover:underline"
+                        class="font-mono text-[11px] text-primary hover:underline"
                       >
-                        #{{ cred.user_id }}
+                        UID #{{ cred.user_id }}
                       </a>
+                      <span class="text-muted-foreground">·</span>
+                      <span class="font-mono text-[11px] text-muted-foreground">
+                        {{ cred.api_key ? `${cred.api_key.slice(0, 12)}…` : '-' }}
+                      </span>
+                      <Badge
+                        v-if="cred.status === 'approved'"
+                        :variant="cred.ip_whitelist?.length ? 'secondary' : 'outline'"
+                        class="cursor-pointer text-[10px] px-1.5 py-0 font-mono"
+                        @click="openIPWhitelistModal(cred)"
+                      >
+                        {{
+                          cred.ip_whitelist?.length
+                            ? t('apiCredentials.ipWhitelist.count', { count: cred.ip_whitelist.length })
+                            : t('apiCredentials.ipWhitelist.unset')
+                        }}
+                      </Badge>
                     </div>
                   </td>
-                  <td class="p-3 font-mono text-xs break-all">
-                    <div>{{ cred.api_key || '-' }}</div>
-                    <Badge
-                      v-if="cred.status !== 'approved'"
-                      variant="secondary"
-                      class="mt-1 text-[10px]"
-                    >
-                      {{ t(`apiCredentials.status.${cred.status}`, cred.status) }}
-                    </Badge>
-                  </td>
-                  <td class="p-3">
+
+                  <!-- Col 2: Effective Tier Selector & Upgrade Progress Bar -->
+                  <td class="p-3 space-y-1.5">
                     <Select
                       v-if="cred.status === 'approved'"
                       :model-value="cred.override_agent_tier_id ? String(cred.override_agent_tier_id) : '__auto__'"
                       :disabled="savingAgentTierCredId === cred.id"
                       @update:model-value="(v) => handleChangeCredAgentTier(cred, v)"
                     >
-                      <SelectTrigger class="h-8 text-xs w-[168px]">
+                      <SelectTrigger class="h-8 text-xs w-[172px]">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="__auto__">{{ t('apiCredentials.agentTier.auto') }}</SelectItem>
+                        <SelectItem value="__auto__">
+                          {{ t('apiCredentials.agentTier.auto') }}
+                          <template v-if="!cred.is_tier_locked && cred.effective_tier_id > 0">
+                            ({{ getLocalizedText(cred.effective_tier_name) }})
+                          </template>
+                        </SelectItem>
                         <SelectItem v-for="tier in activeTiers" :key="tier.id" :value="String(tier.id)">
                           {{ t('apiCredentials.agentTier.lockedPrefix') }}{{ getLocalizedText(tier.name) }}
                         </SelectItem>
                       </SelectContent>
                     </Select>
-                    <span v-else class="text-xs text-muted-foreground">-</span>
+
+                    <div v-if="cred.status === 'approved'" class="space-y-1 max-w-[172px]">
+                      <div class="flex items-center justify-between text-[11px]">
+                        <span class="font-medium text-foreground truncate">
+                          {{ cred.effective_tier_id > 0 ? getLocalizedText(cred.effective_tier_name) : '-' }}
+                        </span>
+                        <span v-if="cred.is_tier_locked" class="text-[10px] text-amber-600 dark:text-amber-400">
+                          {{ t('agentPricing.ops.tierLockedBadge') }}
+                        </span>
+                        <span v-else class="font-mono text-[10px] text-muted-foreground">
+                          {{ cred.progress_pct }}%
+                        </span>
+                      </div>
+                      <div class="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                        <div
+                          class="h-full rounded-full transition-all"
+                          :class="cred.progress_pct >= 100 ? 'bg-emerald-500' : 'bg-primary'"
+                          :style="{ width: `${Math.min(100, Math.max(4, cred.progress_pct))}%` }"
+                        />
+                      </div>
+                      <div class="text-[10px] text-muted-foreground truncate">
+                        <template v-if="cred.next_tier_name && cred.remaining_to_next">
+                          {{
+                            t('agentPricing.ops.tierNextRemain', {
+                              tier: getLocalizedText(cred.next_tier_name),
+                              amount: cred.remaining_to_next,
+                            })
+                          }}
+                        </template>
+                        <template v-else>
+                          {{ t('agentPricing.ops.tierMaxReached') }}
+                        </template>
+                      </div>
+                    </div>
                   </td>
-                  <td class="p-3">
-                    <template v-if="cred.status === 'approved'">
-                      <Badge
-                        v-if="cred.ip_whitelist?.length"
-                        variant="default"
-                        class="cursor-pointer font-mono text-xs"
-                        @click="openIPWhitelistModal(cred)"
+
+                  <!-- Col 3: Wallet Balance & Cumulative Spend / Recharge -->
+                  <td class="p-3 text-xs space-y-1">
+                    <div class="flex items-center gap-1.5">
+                      <span
+                        class="font-mono font-bold text-sm"
+                        :class="cred.is_low_balance ? 'text-amber-600 dark:text-amber-400' : 'text-foreground'"
                       >
-                        {{ t('apiCredentials.ipWhitelist.count', { count: cred.ip_whitelist.length }) }}
-                      </Badge>
+                        ¥{{ cred.wallet_balance }}
+                      </span>
                       <Badge
-                        v-else
-                        variant="secondary"
-                        class="cursor-pointer text-xs"
-                        @click="openIPWhitelistModal(cred)"
+                        v-if="cred.is_low_balance"
+                        variant="outline"
+                        class="text-[10px] px-1.5 py-0 border-amber-500/40 text-amber-600 dark:text-amber-400"
                       >
-                        {{ t('apiCredentials.ipWhitelist.unset') }}
+                        {{ t('agentPricing.ops.walletLowBadge') }}
                       </Badge>
-                    </template>
-                    <span v-else class="text-xs text-muted-foreground">-</span>
+                    </div>
+                    <div class="text-[11px] font-mono text-muted-foreground">
+                      {{
+                        t('agentPricing.ops.spentAndRecharged', {
+                          amount: cred.total_spent,
+                          total: cred.total_recharged,
+                        })
+                      }}
+                    </div>
                   </td>
-                  <td class="p-3">
-                    <Badge :variant="cred.is_active ? 'default' : 'outline'">
-                      {{ cred.is_active ? 'ON' : 'OFF' }}
+
+                  <!-- Col 4: Window Net GMV & Orders + All-Time Sub -->
+                  <td class="p-3 text-xs space-y-1">
+                    <div class="flex items-baseline gap-1.5">
+                      <span class="font-mono font-bold text-sm">¥{{ cred.window_net_gmv }}</span>
+                      <span class="text-[11px] text-muted-foreground">
+                        {{ t('agentPricing.ops.windowOrdersCount', { count: cred.window_orders }) }}
+                      </span>
+                    </div>
+                    <div class="text-[11px] font-mono text-muted-foreground">
+                      {{
+                        t('agentPricing.ops.allTimeSub', {
+                          amount: cred.all_time_net_gmv,
+                          count: cred.all_time_orders,
+                        })
+                      }}
+                    </div>
+                  </td>
+
+                  <!-- Col 5: Net Profit & Margin + Top Picked SKU Tags -->
+                  <td class="p-3 text-xs space-y-1.5">
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                        +¥{{ cred.window_net_profit }}
+                      </span>
+                      <span
+                        v-if="cred.window_orders > 0"
+                        class="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300"
+                      >
+                        {{ t('agentPricing.ops.marginBadge', { rate: cred.window_margin_pct }) }}
+                      </span>
+                    </div>
+                    <div v-if="cred.top_sku_tags?.length" class="flex flex-wrap gap-1">
+                      <span
+                        v-for="tag in cred.top_sku_tags"
+                        :key="tag.sku_id"
+                        class="inline-flex items-center gap-1 rounded border bg-muted/40 px-1.5 py-0.5 text-[10px] text-muted-foreground max-w-[180px] truncate"
+                      >
+                        {{ formatProductSpecLabel(tag.product_title, tag.spec_values, tag.sku_code) }}
+                        <strong class="font-mono text-foreground">×{{ tag.units }}</strong>
+                      </span>
+                    </div>
+                    <div v-else class="text-[11px] text-muted-foreground">
+                      {{ t('agentPricing.ops.noSkuTags') }}
+                    </div>
+                  </td>
+
+                  <!-- Col 6: Last Order & Last API Activity -->
+                  <td class="p-3 text-xs text-muted-foreground space-y-1">
+                    <div>
+                      <span class="text-[11px]">{{ t('agentPricing.ops.lastOrderLabel') }}: </span>
+                      <span class="font-mono text-[11px] text-foreground">
+                        {{ cred.last_order_at ? formatDateTime(cred.last_order_at) : t('agentPricing.ops.neverOrdered') }}
+                      </span>
+                    </div>
+                    <div class="text-[11px]">
+                      {{ t('agentPricing.ops.lastApiUsedLabel') }}: {{ formatDateTime(cred.last_used_at) }}
+                    </div>
+                    <Badge
+                      v-if="cred.is_dormant"
+                      variant="outline"
+                      class="text-[10px] px-1.5 py-0 text-muted-foreground"
+                    >
+                      {{ t('agentPricing.ops.dormantBadge') }}
                     </Badge>
                   </td>
-                  <td class="p-3 text-xs text-muted-foreground">
-                    <div>{{ formatDateTime(cred.last_used_at) }}</div>
-                    <div class="text-[11px]">{{ formatDateTime(cred.approved_at || cred.created_at) }}</div>
-                  </td>
+
+                  <!-- Col 7: Actions -->
                   <td class="p-3 text-right">
                     <div class="inline-flex flex-wrap justify-end gap-1">
                       <Button
@@ -1605,6 +2246,23 @@ onMounted(async () => {
                         @click="handleLegacyApprove(cred)"
                       >
                         {{ t('apiCredentials.actions.approve') }}
+                      </Button>
+                      <Button
+                        v-if="cred.status === 'approved'"
+                        size="xs"
+                        variant="secondary"
+                        @click="openAgentProfileModal(cred.id)"
+                      >
+                        {{ t('agentPricing.ops.actionProfile') }}
+                      </Button>
+                      <Button
+                        v-if="cred.status === 'approved'"
+                        as="a"
+                        :href="agentOrdersLink(cred.user_id)"
+                        size="xs"
+                        variant="outline"
+                      >
+                        {{ t('agentPricing.ops.actionOrders') }}
                       </Button>
                       <Button
                         v-if="cred.status === 'approved'"
@@ -1630,31 +2288,6 @@ onMounted(async () => {
                 </tr>
               </tbody>
             </table>
-          </div>
-
-          <div
-            v-if="agentsPagination.total_page > 1"
-            class="p-3 border-t flex items-center justify-between text-xs text-muted-foreground"
-          >
-            <span>{{ agentsPagination.page }} / {{ agentsPagination.total_page }} ({{ agentsPagination.total }})</span>
-            <div class="flex items-center gap-1.5">
-              <Button
-                size="xs"
-                variant="outline"
-                :disabled="agentsPagination.page <= 1"
-                @click="fetchAgents(agentsPagination.page - 1)"
-              >
-                &laquo;
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                :disabled="agentsPagination.page >= agentsPagination.total_page"
-                @click="fetchAgents(agentsPagination.page + 1)"
-              >
-                &raquo;
-              </Button>
-            </div>
           </div>
         </div>
       </TabsContent>
@@ -1992,7 +2625,7 @@ onMounted(async () => {
         </DialogHeader>
         <div v-if="editingIPCred" class="space-y-3 text-xs">
           <div class="text-muted-foreground">
-            {{ editingIPCred.user?.email || `#${editingIPCred.user_id}` }}
+            {{ editingIPCred.email || `#${editingIPCred.user_id}` }}
           </div>
           <Textarea
             v-model="editingIPText"
@@ -2005,6 +2638,193 @@ onMounted(async () => {
             <Button size="sm" :disabled="savingIPModal" @click="submitIPWhitelistModal">
               {{ t('apiCredentials.ipWhitelist.save') }}
             </Button>
+          </div>
+        </div>
+      </DialogScrollContent>
+    </Dialog>
+
+    <!-- Modal 5: 单代理深度经营画像 (Agent Operations Profile) -->
+    <Dialog v-model:open="showProfileModal">
+      <DialogScrollContent class="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle class="flex items-center justify-between gap-2 pr-6">
+            <span>{{ t('agentPricing.ops.drawerTitle') }}</span>
+            <a
+              v-if="profileDetail?.agent"
+              :href="agentOrdersLink(profileDetail.agent.user_id)"
+              class="text-xs font-normal text-primary hover:underline inline-flex items-center gap-1"
+            >
+              {{ t('agentPricing.ops.drawerViewAllOrders') }}
+            </a>
+          </DialogTitle>
+        </DialogHeader>
+
+        <TableSkeleton v-if="profileLoading" :rows="5" :columns="4" />
+        <div v-else-if="profileDetail" class="space-y-5 py-1 text-xs">
+          <!-- Agent Identity Strip -->
+          <div class="rounded-lg border bg-muted/20 p-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div class="space-y-0.5">
+              <div class="text-sm font-semibold text-foreground flex items-center gap-2">
+                <span>{{ profileDetail.agent.display_name || profileDetail.agent.email }}</span>
+                <Badge variant="secondary" class="text-[11px]">
+                  {{
+                    profileDetail.agent.effective_tier_id > 0
+                      ? getLocalizedText(profileDetail.agent.effective_tier_name)
+                      : '-'
+                  }}
+                </Badge>
+              </div>
+              <div class="text-muted-foreground font-mono">
+                UID #{{ profileDetail.agent.user_id }} · {{ profileDetail.agent.email }} · {{ profileDetail.agent.api_key }}
+              </div>
+            </div>
+            <div class="text-right font-mono text-muted-foreground">
+              {{
+                t('agentPricing.ops.drawerAllTimeHint', {
+                  amount: profileDetail.agent.all_time_net_gmv,
+                  count: profileDetail.agent.all_time_orders,
+                })
+              }}
+            </div>
+          </div>
+
+          <!-- 4 Mini KPI Cards (30D) -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div class="rounded-lg border p-2.5 space-y-1">
+              <div class="text-muted-foreground">{{ t('agentPricing.ops.drawer30dGmv') }}</div>
+              <div class="text-base font-bold font-mono">¥{{ profileDetail.net_gmv_30d }}</div>
+            </div>
+            <div class="rounded-lg border p-2.5 space-y-1">
+              <div class="text-muted-foreground">{{ t('agentPricing.ops.drawer30dProfit') }}</div>
+              <div class="text-base font-bold font-mono text-emerald-600 dark:text-emerald-400">
+                +¥{{ profileDetail.net_profit_30d }}
+              </div>
+            </div>
+            <div class="rounded-lg border p-2.5 space-y-1">
+              <div class="text-muted-foreground">{{ t('agentPricing.ops.drawer30dOrders') }}</div>
+              <div class="text-base font-bold font-mono">{{ profileDetail.orders_30d }}</div>
+            </div>
+            <div class="rounded-lg border p-2.5 space-y-1">
+              <div class="text-muted-foreground">{{ t('agentPricing.ops.drawerWallet') }}</div>
+              <div
+                class="text-base font-bold font-mono"
+                :class="profileDetail.agent.is_low_balance ? 'text-amber-600 dark:text-amber-400' : ''"
+              >
+                ¥{{ profileDetail.agent.wallet_balance }}
+              </div>
+            </div>
+          </div>
+
+          <!-- 14-Day Daily Bar Chart -->
+          <div class="rounded-lg border p-3 space-y-2.5">
+            <div class="font-semibold text-foreground">{{ t('agentPricing.ops.drawerTrendTitle') }}</div>
+            <div class="flex items-end gap-1.5 h-28 pt-2">
+              <div
+                v-for="pt in profileDetail.trend_14d"
+                :key="pt.date"
+                class="flex-1 min-w-0 flex flex-col items-center justify-end h-full gap-1 group"
+                :title="`${pt.date}: ¥${pt.net_gmv} (${pt.orders})`"
+              >
+                <div class="w-full flex-1 flex items-end justify-center">
+                  <div
+                    class="w-full max-w-[22px] rounded-t transition-all"
+                    :class="Number(pt.net_gmv) > 0 ? 'bg-sky-500 group-hover:bg-sky-400' : 'bg-muted'"
+                    :style="{
+                      height:
+                        Number(pt.net_gmv) > 0
+                          ? `${Math.max(10, Math.round((Number(pt.net_gmv) / profileTrendMaxGmv) * 100))}%`
+                          : '4px',
+                    }"
+                  />
+                </div>
+                <span class="font-mono text-[9px] text-muted-foreground truncate">{{ pt.date.slice(5) }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 30-Day SKU Breakdown -->
+          <div class="rounded-lg border overflow-hidden">
+            <div class="px-3 py-2 border-b bg-muted/30 font-semibold text-foreground">
+              {{ t('agentPricing.ops.drawerSkuTitle') }}
+            </div>
+            <div v-if="!profileDetail.sku_breakdown?.length" class="py-6 text-center text-muted-foreground">
+              {{ t('agentPricing.ops.drawerSkuEmpty') }}
+            </div>
+            <div v-else class="overflow-x-auto">
+              <table class="w-full text-xs">
+                <thead class="border-b bg-muted/20 text-left text-muted-foreground">
+                  <tr>
+                    <th class="p-2.5">{{ t('agentPricing.ops.drawerColSku') }}</th>
+                    <th class="p-2.5">{{ t('agentPricing.ops.drawerColUnits') }}</th>
+                    <th class="p-2.5">{{ t('agentPricing.ops.drawerColAvgPrice') }}</th>
+                    <th class="p-2.5 text-right">{{ t('agentPricing.ops.drawerColGmvProfit') }}</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y">
+                  <tr v-for="sb in profileDetail.sku_breakdown" :key="sb.sku_id">
+                    <td class="p-2.5 font-medium">
+                      {{ formatProductSpecLabel(sb.product_title, sb.spec_values, sb.sku_code) }}
+                    </td>
+                    <td class="p-2.5 font-mono text-muted-foreground">
+                      {{ t('agentPricing.ops.topSkusUnits', { count: sb.units, total: sb.orders }) }}
+                    </td>
+                    <td class="p-2.5 font-mono">¥{{ sb.avg_unit_price }}</td>
+                    <td class="p-2.5 text-right font-mono">
+                      <span class="font-semibold">¥{{ sb.net_gmv }}</span>
+                      <span class="text-emerald-600 dark:text-emerald-400 ml-1.5">+¥{{ sb.net_profit }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Latest 10 API Agent Orders -->
+          <div class="rounded-lg border overflow-hidden">
+            <div class="px-3 py-2 border-b bg-muted/30 font-semibold text-foreground">
+              {{ t('agentPricing.ops.drawerRecentTitle') }}
+            </div>
+            <div v-if="!profileDetail.recent_orders?.length" class="py-6 text-center text-muted-foreground">
+              {{ t('agentPricing.ops.drawerRecentEmpty') }}
+            </div>
+            <div v-else class="divide-y">
+              <div
+                v-for="ro in profileDetail.recent_orders"
+                :key="ro.order_id"
+                class="px-3 py-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between hover:bg-muted/20"
+              >
+                <div class="min-w-0 space-y-0.5">
+                  <div class="flex items-center gap-2">
+                    <a
+                      :href="orderDetailLink(ro.order_id)"
+                      class="font-mono font-semibold text-primary hover:underline inline-flex items-center gap-0.5"
+                    >
+                      {{ ro.order_no }}
+                      <ExternalLink class="h-3 w-3" />
+                    </a>
+                    <span
+                      class="inline-flex items-center rounded border px-1.5 py-0 text-[10px]"
+                      :class="orderStatusClass(ro.status)"
+                    >
+                      {{ orderStatusLabel(t, ro.status) }}
+                    </span>
+                  </div>
+                  <div class="text-muted-foreground truncate">
+                    {{ formatProductSpecLabel(ro.product_title, ro.spec_values) }} ×{{ ro.quantity }}
+                    <template v-if="ro.downstream_order_no">
+                      · <span class="font-mono">{{ ro.downstream_order_no }}</span>
+                    </template>
+                  </div>
+                </div>
+                <div class="flex items-center gap-3 shrink-0 font-mono">
+                  <span class="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <span class="h-2 w-2 rounded-full" :class="callbackDotClass(ro.callback_status)" />
+                    {{ callbackStatusText(ro.callback_status) }}
+                  </span>
+                  <span class="font-semibold text-foreground">¥{{ ro.net_amount }}</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </DialogScrollContent>

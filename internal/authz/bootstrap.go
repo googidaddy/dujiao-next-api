@@ -196,6 +196,8 @@ func BuiltinRoleSeeds() []RoleSeed {
 				{Object: "/admin/supply-pool/agent-matrix/:product_id/exposure", Action: "PUT"},
 				{Object: "/admin/supply-pool/agent-exposure/batch", Action: "POST"},
 				{Object: "/admin/supply-pool/order-trace/:order_id", Action: "GET"},
+				{Object: "/admin/supply-pool/agent-operations", Action: "GET"},
+				{Object: "/admin/supply-pool/agent-operations/:credential_id", Action: "GET"},
 				{Object: "/admin/supply-pool/credential-policy", Action: "GET"},
 				{Object: "/admin/supply-pool/credential-policy", Action: "PUT"},
 				{Object: "/admin/products", Action: "GET"}, // 智能供货池选择本地聚合商品列表

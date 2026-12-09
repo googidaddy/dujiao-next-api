@@ -397,7 +397,7 @@ func (s *Service) GrantByAdmin(userID uint, email string, overrideTierID *uint, 
 			UserID:              resolvedUserID,
 			OverrideAgentTierID: tierPtr,
 		}
-		if err := issueApprovedApiCredential(cred, false); err != nil {
+		if err := issueApprovedApiCredential(cred, true); err != nil {
 			return nil, err
 		}
 		cred.IPWhitelist = normalizedIPs
@@ -422,7 +422,7 @@ func (s *Service) GrantByAdmin(userID uint, email string, overrideTierID *uint, 
 		return s.GetByID(existing.ID)
 	}
 
-	if err := issueApprovedApiCredential(existing, false); err != nil {
+	if err := issueApprovedApiCredential(existing, true); err != nil {
 		return nil, err
 	}
 	existing.OverrideAgentTierID = tierPtr

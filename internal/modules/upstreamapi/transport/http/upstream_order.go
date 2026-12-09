@@ -16,11 +16,12 @@ import (
 	"github.com/dujiao-next/internal/shared/jsonmap"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 type createOrderRequest struct {
 	SKUID             uint         `json:"sku_id" binding:"required"`
-	Quantity          int          `json:"quantity" binding:"required,min=1"`
+	Quantity          int          `json:"quantity" binding:"required,min=1,max=100"`
 	ManualFormData    jsonmap.JSON `json:"manual_form_data"`
 	DownstreamOrderNo string       `json:"downstream_order_no"`
 	TraceID           string       `json:"trace_id"`
@@ -41,7 +42,11 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 
 	var req createOrderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		errorResponse(c, http.StatusBadRequest, "bad_request", "invalid request body: "+err.Error())
+		errorResponse(c, http.StatusBadRequest, "bad_request", "invalid request body")
+		return
+	}
+	if req.Quantity <= 0 || req.Quantity > 100 {
+		errorResponse(c, http.StatusBadRequest, "bad_request", "quantity must be between 1 and 100")
 		return
 	}
 
@@ -105,6 +110,20 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 	if err != nil || product == nil || !product.IsActive || !product.UpstreamEnabled {
 		errorResponse(c, http.StatusBadRequest, "product_unavailable", "product is not available")
 		return
+	}
+
+	// 前置钱包零余额拦截：防止 0 余额测试号或耗尽余额凭证在扣款前短暂锁定卡密/库存或刷写未支付取消单
+	if h.Wallet != nil {
+		account, accErr := h.Wallet.GetAccount(userID)
+		if accErr != nil {
+			logger.Errorw("upstream_precheck_wallet_failed", "user_id", userID, "error", accErr)
+			errorResponse(c, http.StatusInternalServerError, "internal_error", "failed to check wallet balance")
+			return
+		}
+		if account == nil || account.Balance.Decimal.LessThanOrEqual(decimal.Zero) {
+			errorResponse(c, http.StatusPaymentRequired, "insufficient_balance", "wallet balance is insufficient")
+			return
+		}
 	}
 
 	// 构建手动表单数据
@@ -186,14 +205,20 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 		if _, cancelErr := h.Orders.CancelOrder(order.ID, userID); cancelErr != nil {
 			logger.Warnw("upstream_cancel_unpaid_order_failed", "order_id", order.ID, "error", cancelErr)
 		}
-		// 钱包余额不足或支付失败，返回 200 + ok:false 让 A 站正确解析错误码
+		// 钱包余额不足或支付失败，返回 200 + ok:false 让 A 站正确解析错误码（清洗内部错误文本防泄露）
+		errCode := "payment_failed"
+		errMsg := "wallet payment failed"
+		if errors.Is(payErr, ErrWalletInsufficient) || strings.Contains(strings.ToLower(payErr.Error()), "insufficient") {
+			errCode = "insufficient_balance"
+			errMsg = "wallet balance is insufficient"
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"ok":            false,
 			"order_id":      order.ID,
 			"order_no":      order.OrderNo,
 			"status":        constants.OrderStatusCanceled,
-			"error_code":    "payment_failed",
-			"error_message": fmt.Sprintf("wallet payment failed: %s", payErr.Error()),
+			"error_code":    errCode,
+			"error_message": errMsg,
 		})
 		return
 	}
@@ -366,7 +391,7 @@ func mapOrderErrorToResponse(c *gin.Context, err error) {
 	case errors.Is(err, ErrInvalidOrderItem):
 		errorResponse(c, http.StatusBadRequest, "bad_request", "invalid order parameters")
 	case errors.Is(err, ErrManualFormInvalid):
-		errorResponse(c, http.StatusBadRequest, "bad_request", "manual form data is invalid: "+err.Error())
+		errorResponse(c, http.StatusBadRequest, "bad_request", "manual form data is invalid")
 	default:
 		logger.Errorw("upstream_create_order_failed", "error", err)
 		errorResponse(c, http.StatusInternalServerError, "internal_error", "failed to create order")

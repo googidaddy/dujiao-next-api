@@ -31,6 +31,8 @@ func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 	admin.PUT("/supply-pool/agent-matrix/:product_id/exposure", handler.SetProductExposure)
 	admin.POST("/supply-pool/agent-exposure/batch", handler.BatchSetProductsExposure)
 	admin.GET("/supply-pool/order-trace/:order_id", handler.GetOrderTrace)
+	admin.GET("/supply-pool/agent-operations", handler.GetAgentOperations)
+	admin.GET("/supply-pool/agent-operations/:credential_id", handler.GetAgentOperationDetail)
 	admin.GET("/supply-pool/credential-policy", handler.GetCredentialPolicy)
 	admin.PUT("/supply-pool/credential-policy", handler.SaveCredentialPolicy)
 }

@@ -264,8 +264,11 @@ const statusLabel = (status: string) => orderStatusLabel(t, status)
 const statusClass = (status: string) => orderStatusClass(status)
 
 onMounted(() => {
-  const initialUserId = toQueryText(route.query.user_id)
-  filters.userId = initialUserId
+  filters.userId = toQueryText(route.query.user_id)
+  const initialSourceType = toQueryText(route.query.source_type)
+  if (initialSourceType) filters.sourceType = initialSourceType
+  const initialStatus = toQueryText(route.query.status)
+  if (initialStatus) filters.status = initialStatus
 
   fetchRefundConfig()
   fetchOrders()
@@ -287,9 +290,13 @@ watch(
 )
 
 watch(
-  () => route.query.user_id,
-  (value) => {
-    filters.userId = toQueryText(value)
+  () => [route.query.user_id, route.query.source_type, route.query.status],
+  ([userIdVal, sourceTypeVal, statusVal]) => {
+    filters.userId = toQueryText(userIdVal)
+    const st = toQueryText(sourceTypeVal)
+    if (st) filters.sourceType = st
+    const status = toQueryText(statusVal)
+    if (status) filters.status = status
     fetchOrders(1)
   }
 )

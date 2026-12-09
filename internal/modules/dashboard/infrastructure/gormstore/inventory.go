@@ -547,20 +547,20 @@ func (r *Store) loadPooledSKUStockByProducts(productIDs []uint, lowStockThreshol
 		return out
 	}
 	type poolStockRow struct {
-		ProductID    uint  `gorm:"column:product_id"`
+		ProductID    uint  `gorm:"column:local_product_id"`
 		LocalSKUID   uint  `gorm:"column:local_sku_id"`
 		HasUnlimited int64 `gorm:"column:has_unlimited"`
 		TotalStock   int64 `gorm:"column:total_stock"`
 	}
 	var rows []poolStockRow
 	if err := r.db.Table("supply_pool_skus").
-		Select("supply_pool_skus.product_id, supply_pool_skus.local_sku_id, "+
+		Select("supply_pool_skus.local_product_id, supply_pool_skus.local_sku_id, "+
 			"SUM(CASE WHEN supply_pool_sources.upstream_stock = -1 THEN 1 ELSE 0 END) AS has_unlimited, "+
 			"SUM(CASE WHEN supply_pool_sources.upstream_stock > 0 THEN supply_pool_sources.upstream_stock ELSE 0 END) AS total_stock").
 		Joins("JOIN supply_pool_sources ON supply_pool_sources.pool_sku_id = supply_pool_skus.id AND supply_pool_sources.deleted_at IS NULL").
-		Where("supply_pool_skus.product_id IN ? AND supply_pool_skus.enabled = ? AND supply_pool_skus.deleted_at IS NULL AND supply_pool_sources.enabled = ? AND supply_pool_sources.upstream_is_active = ?",
-			productIDs, true, true, true).
-		Group("supply_pool_skus.product_id, supply_pool_skus.local_sku_id").
+		Where("supply_pool_skus.local_product_id IN ? AND supply_pool_skus.enabled = ? AND supply_pool_skus.deleted_at IS NULL AND supply_pool_sources.enabled = ? AND supply_pool_sources.upstream_status = ?",
+			productIDs, true, true, "active").
+		Group("supply_pool_skus.local_product_id, supply_pool_skus.local_sku_id").
 		Scan(&rows).Error; err != nil {
 		return out
 	}

@@ -131,6 +131,7 @@ type LocalSKUView struct {
 	UpstreamEnabled    bool         `json:"upstream_enabled"`
 	IsActive           bool         `json:"is_active"`
 	AutoStockAvailable int64        `json:"auto_stock_available"`
+	ManualStockTotal   int          `json:"manual_stock_total"`
 }
 
 // CatalogBridge 提供对本地商品/SKU 价格读取与写回能力（绝不触碰规格名与上下架）。
@@ -348,9 +349,187 @@ type OrderTraceView struct {
 	Downstream       OrderTraceDownstreamView `json:"downstream"`
 }
 
+// AgentOpsKPI 代理经营看板顶部全局汇总指标。
+type AgentOpsKPI struct {
+	Window               string               `json:"window"`
+	NetGMV               string               `json:"net_gmv"`
+	SiteSharePct         string               `json:"site_share_pct"`
+	ValidOrderCount      int                  `json:"valid_order_count"`
+	RefundOrderCount     int                  `json:"refund_order_count"`
+	NetProfit            string               `json:"net_profit"`
+	ProfitMarginPct      string               `json:"profit_margin_pct"`
+	TotalWalletFloat     string               `json:"total_wallet_float"`
+	LowBalanceAgentCount int                  `json:"low_balance_agent_count"`
+	ActiveBuyerCount     int                  `json:"active_buyer_count"`
+	ApprovedAgentCount   int                  `json:"approved_agent_count"`
+	DormantAgentCount    int                  `json:"dormant_agent_count"`
+	CallbackSuccessPct   string               `json:"callback_success_pct"`
+	TierDistribution     []AgentTierCountItem `json:"tier_distribution"`
+}
+
+type AgentTierCountItem struct {
+	TierID   uint         `json:"tier_id"`
+	Slug     string       `json:"slug"`
+	NameJSON jsonmap.JSON `json:"name"`
+	Count    int          `json:"count"`
+}
+
+// AgentOpsTopSKU 窗口内热销开放 SKU 排行条目。
+type AgentOpsTopSKU struct {
+	ProductID    uint         `json:"product_id"`
+	SKUID        uint         `json:"sku_id"`
+	SKUCode      string       `json:"sku_code"`
+	ProductTitle jsonmap.JSON `json:"product_title"`
+	SpecValues   jsonmap.JSON `json:"spec_values"`
+	OrderCount   int          `json:"order_count"`
+	Units        int          `json:"units"`
+	NetGMV       string       `json:"net_gmv"`
+	NetProfit    string       `json:"net_profit"`
+}
+
+type AgentOpsLowBalanceSignal struct {
+	CredentialID  uint   `json:"credential_id"`
+	UserID        uint   `json:"user_id"`
+	DisplayName   string `json:"display_name"`
+	Email         string `json:"email"`
+	WalletBalance string `json:"wallet_balance"`
+	DailyAvg7d    string `json:"daily_avg_7d"`
+	Orders7d      int    `json:"orders_7d"`
+}
+
+type AgentOpsPendingManualSignal struct {
+	OrderID      uint         `json:"order_id"`
+	OrderNo      string       `json:"order_no"`
+	CredentialID uint         `json:"credential_id"`
+	UserID       uint         `json:"user_id"`
+	AgentEmail   string       `json:"agent_email"`
+	ProductTitle jsonmap.JSON `json:"product_title"`
+	SpecValues   jsonmap.JSON `json:"spec_values"`
+	Amount       string       `json:"amount"`
+	PaidAt       *time.Time   `json:"paid_at,omitempty"`
+}
+
+type AgentOpsNearUpgradeSignal struct {
+	CredentialID      uint         `json:"credential_id"`
+	UserID            uint         `json:"user_id"`
+	DisplayName       string       `json:"display_name"`
+	Email             string       `json:"email"`
+	ProgressBasis     string       `json:"progress_basis"`
+	NextTierName      jsonmap.JSON `json:"next_tier_name"`
+	NextTierThreshold string       `json:"next_tier_threshold"`
+	RemainingAmount   string       `json:"remaining_amount"`
+	ProgressPct       int          `json:"progress_pct"`
+}
+
+type AgentOpsSignals struct {
+	LowBalanceAgents    []AgentOpsLowBalanceSignal    `json:"low_balance_agents"`
+	PendingManualOrders []AgentOpsPendingManualSignal `json:"pending_manual_orders"`
+	PendingManualTotal  int                           `json:"pending_manual_total"`
+	NearUpgradeAgents   []AgentOpsNearUpgradeSignal   `json:"near_upgrade_agents"`
+}
+
+type AgentOpsSKUTag struct {
+	SKUID        uint         `json:"sku_id"`
+	ProductTitle jsonmap.JSON `json:"product_title"`
+	SpecValues   jsonmap.JSON `json:"spec_values"`
+	SKUCode      string       `json:"sku_code"`
+	Units        int          `json:"units"`
+}
+
+// AgentOpsLedgerRow 代理经营总表行数据（同时保留凭证启停/等级锁定/IP白名单管控所需字段）。
+type AgentOpsLedgerRow struct {
+	ID                  uint             `json:"id"`
+	UserID              uint             `json:"user_id"`
+	DisplayName         string           `json:"display_name"`
+	Email               string           `json:"email"`
+	ApiKey              string           `json:"api_key"`
+	Status              string           `json:"status"`
+	IsActive            bool             `json:"is_active"`
+	IPWhitelist         []string         `json:"ip_whitelist"`
+	OverrideAgentTierID *uint            `json:"override_agent_tier_id"`
+	ApprovedAt          *time.Time       `json:"approved_at,omitempty"`
+	CreatedAt           time.Time        `json:"created_at"`
+	LastUsedAt          *time.Time       `json:"last_used_at,omitempty"`
+	EffectiveTierID     uint             `json:"effective_tier_id"`
+	EffectiveTierName   jsonmap.JSON     `json:"effective_tier_name"`
+	IsTierLocked        bool             `json:"is_tier_locked"`
+	NextTierName        jsonmap.JSON     `json:"next_tier_name,omitempty"`
+	NextTierThreshold   string           `json:"next_tier_threshold,omitempty"`
+	ProgressBasis       string           `json:"progress_basis"`
+	RemainingToNext     string           `json:"remaining_to_next,omitempty"`
+	ProgressPct         int              `json:"progress_pct"`
+	WalletBalance       string           `json:"wallet_balance"`
+	TotalSpent          string           `json:"total_spent"`
+	TotalRecharged      string           `json:"total_recharged"`
+	IsLowBalance        bool             `json:"is_low_balance"`
+	IsDormant           bool             `json:"is_dormant"`
+	WindowOrders        int              `json:"window_orders"`
+	WindowRefundOrders  int              `json:"window_refund_orders"`
+	WindowNetGMV        string           `json:"window_net_gmv"`
+	WindowNetProfit     string           `json:"window_net_profit"`
+	WindowMarginPct     string           `json:"window_margin_pct"`
+	AllTimeOrders       int              `json:"all_time_orders"`
+	AllTimeNetGMV       string           `json:"all_time_net_gmv"`
+	Orders7d            int              `json:"orders_7d"`
+	LastOrderAt         *time.Time       `json:"last_order_at,omitempty"`
+	TopSKUTags          []AgentOpsSKUTag `json:"top_sku_tags"`
+}
+
+type AgentOperationsOverview struct {
+	KPI     AgentOpsKPI         `json:"kpi"`
+	TopSKUs []AgentOpsTopSKU    `json:"top_skus"`
+	Signals AgentOpsSignals     `json:"signals"`
+	Agents  []AgentOpsLedgerRow `json:"agents"`
+}
+
+type AgentOpsDailyPoint struct {
+	Date   string `json:"date"`
+	Orders int    `json:"orders"`
+	NetGMV string `json:"net_gmv"`
+}
+
+type AgentOpsSKUBreakdown struct {
+	ProductID    uint         `json:"product_id"`
+	SKUID        uint         `json:"sku_id"`
+	SKUCode      string       `json:"sku_code"`
+	ProductTitle jsonmap.JSON `json:"product_title"`
+	SpecValues   jsonmap.JSON `json:"spec_values"`
+	Orders       int          `json:"orders"`
+	Units        int          `json:"units"`
+	AvgUnitPrice string       `json:"avg_unit_price"`
+	NetGMV       string       `json:"net_gmv"`
+	NetProfit    string       `json:"net_profit"`
+}
+
+type AgentOpsRecentOrder struct {
+	OrderID           uint         `json:"order_id"`
+	OrderNo           string       `json:"order_no"`
+	DownstreamOrderNo string       `json:"downstream_order_no,omitempty"`
+	ProductTitle      jsonmap.JSON `json:"product_title"`
+	SpecValues        jsonmap.JSON `json:"spec_values"`
+	Quantity          int          `json:"quantity"`
+	NetAmount         string       `json:"net_amount"`
+	Status            string       `json:"status"`
+	CallbackStatus    string       `json:"callback_status"`
+	PaidAt            *time.Time   `json:"paid_at,omitempty"`
+	CreatedAt         time.Time    `json:"created_at"`
+}
+
+type AgentOperationDetail struct {
+	Agent        AgentOpsLedgerRow      `json:"agent"`
+	Orders30d    int                    `json:"orders_30d"`
+	NetGMV30d    string                 `json:"net_gmv_30d"`
+	NetProfit30d string                 `json:"net_profit_30d"`
+	Trend14d     []AgentOpsDailyPoint   `json:"trend_14d"`
+	SKUBreakdown []AgentOpsSKUBreakdown `json:"sku_breakdown"`
+	RecentOrders []AgentOpsRecentOrder  `json:"recent_orders"`
+}
+
 // TraceBridge 为供货池与订单模块提供代理身份读取与订单全链路穿透聚合能力。
 type TraceBridge interface {
 	GetAgentBuyerContext(userID, credentialID uint) (*AgentBuyerContext, error)
 	ListOrderTraceSummaries(orderIDs []uint, connNames map[uint]string, tiers []supplypooldomain.AgentTier) (map[uint]OrderTraceSummary, error)
 	GetOrderTraceBundle(orderID uint, connNames map[uint]string, tiers []supplypooldomain.AgentTier) (*OrderTraceView, error)
+	GetAgentOperationsOverview(window string, tiers []supplypooldomain.AgentTier) (*AgentOperationsOverview, error)
+	GetAgentOperationDetail(credentialID uint, tiers []supplypooldomain.AgentTier) (*AgentOperationDetail, error)
 }

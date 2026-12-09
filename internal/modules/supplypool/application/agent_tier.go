@@ -185,6 +185,14 @@ func (s *Service) GetProductAgentMatrix(productID uint) (*ProductAgentMatrixView
 		pooled := false
 		var visStock int64 = sku.AutoStockAvailable
 		unlim := false
+		if prod.FulfillmentType == constants.FulfillmentTypeManual {
+			if sku.ManualStockTotal < 0 {
+				unlim = true
+				visStock = -1
+			} else {
+				visStock = int64(sku.ManualStockTotal)
+			}
+		}
 		if pol, ok := polBySKU[sku.ID]; ok && pol.Enabled && len(pol.Sources) > 0 {
 			pooled = true
 			if anchor := supplypooldomain.SelectAnchorSource(pol.Sources, now); anchor != nil {
@@ -409,7 +417,7 @@ func (s *Service) ResolveAgentOrderPrice(
 
 	var matchedTier *supplypooldomain.AgentTier
 	if s.trace != nil {
-		if buyerCtx, err := s.trace.GetAgentBuyerContext(userID, credentialID); err == nil && buyerCtx != nil {
+		if buyerCtx, err := s.trace.GetAgentBuyerContext(userID, credentialID); err == nil && buyerCtx != nil && buyerCtx.CredentialActive {
 			tiers, tErr := s.repo.ListAgentTiers(true)
 			if tErr == nil && len(tiers) > 0 {
 				matchedTier = supplypooldomain.MatchHighestAgentTier(tiers, buyerCtx.TotalSpent, buyerCtx.TotalRecharged, buyerCtx.OverrideAgentTierID)
@@ -444,6 +452,22 @@ func (s *Service) GetOrderTrace(orderID uint) (*supplypoolcontract.OrderTraceVie
 	}
 	tiers, _ := s.repo.ListAgentTiers(false)
 	return s.trace.GetOrderTraceBundle(orderID, s.connectionNameMap(), tiers)
+}
+
+func (s *Service) GetAgentOperationsOverview(window string) (*supplypoolcontract.AgentOperationsOverview, error) {
+	if s == nil || s.trace == nil {
+		return &supplypoolcontract.AgentOperationsOverview{}, nil
+	}
+	tiers, _ := s.repo.ListAgentTiers(false)
+	return s.trace.GetAgentOperationsOverview(window, tiers)
+}
+
+func (s *Service) GetAgentOperationDetail(credentialID uint) (*supplypoolcontract.AgentOperationDetail, error) {
+	if s == nil || s.trace == nil || credentialID == 0 {
+		return nil, nil
+	}
+	tiers, _ := s.repo.ListAgentTiers(false)
+	return s.trace.GetAgentOperationDetail(credentialID, tiers)
 }
 
 func (s *Service) connectionNameMap() map[uint]string {

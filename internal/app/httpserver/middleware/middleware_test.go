@@ -199,4 +199,31 @@ func TestUpstreamAPIAuthMiddlewareEnforcesMandatoryIPWhitelist(t *testing.T) {
 			t.Fatalf("status=%d want 200 body=%s", w.Code, w.Body.String())
 		}
 	})
+
+	t.Run("rejects empty secret even when ip is whitelisted", func(t *testing.T) {
+		r := gin.New()
+		_ = r.SetTrustedProxies(nil)
+		cred := &apicredentialdomain.ApiCredential{
+			ID:          8,
+			UserID:      99,
+			ApiKey:      "dk_uninit_key",
+			ApiSecret:   "",
+			Status:      constants.ApiCredentialStatusApproved,
+			IsActive:    true,
+			IPWhitelist: []string{"198.51.100.42"},
+			User: &userdomain.User{
+				ID:     99,
+				Status: constants.UserStatusActive,
+			},
+		}
+		r.Use(UpstreamAPIAuthMiddleware(stubUpstreamCredStore{cred: cred}))
+		r.POST("/api/v1/upstream/orders", func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{"ok": true})
+		})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, signedUpstreamRequest(t, "dk_uninit_key", "", "198.51.100.42:54321"))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status=%d want 403 body=%s", w.Code, w.Body.String())
+		}
+	})
 }

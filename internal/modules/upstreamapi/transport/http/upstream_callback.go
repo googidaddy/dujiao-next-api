@@ -3,8 +3,8 @@ package upstreamhttp
 import (
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -93,7 +93,7 @@ func (h *Handler) HandleCallback(c *gin.Context) {
 		apiSecret = decrypted
 	}
 
-	if !upstreamadapter.Verify(apiSecret, "POST", "/api/v1/upstream/callback", signature, timestamp, body) {
+	if strings.TrimSpace(apiSecret) == "" || !upstreamadapter.Verify(apiSecret, "POST", "/api/v1/upstream/callback", signature, timestamp, body) {
 		logger.Warnw("upstream_callback_signature_invalid", "api_key", apiKey)
 		c.JSON(http.StatusOK, gin.H{"ok": false, "message": "signature verification failed"})
 		return
@@ -230,29 +230,43 @@ func mapCallbackStatus(status string) string {
 }
 
 // mapOrderErrorToResponse 将订单创建错误映射为上游 API 错误响应
-// validateCallbackURL 验证回调 URL 的安全性（防止 SSRF）
+// validateCallbackURL 验证回调 URL 的安全性（防止 SSRF、内网探测与畸形凭据注入）
 func validateCallbackURL(rawURL string) error {
-	parsed, err := url.Parse(rawURL)
+	trimmed := strings.TrimSpace(rawURL)
+	if len(trimmed) > 1024 {
+		return fmt.Errorf("callback url exceeds maximum length")
+	}
+	parsed, err := url.Parse(trimmed)
 	if err != nil {
 		return fmt.Errorf("invalid url format")
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("callback url must not contain userinfo")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return fmt.Errorf("callback url must use http or https")
 	}
-	host := parsed.Hostname()
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
 	if host == "" {
 		return fmt.Errorf("callback url must have a host")
 	}
-	// 禁止 localhost 和回环地址
-	if host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" {
-		return fmt.Errorf("callback url must not point to localhost")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return fmt.Errorf("callback url must not point to internal host")
 	}
-	// 检查是否是内网 IP
-	ip := net.ParseIP(host)
-	if ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if addr.Zone() != "" {
+			return fmt.Errorf("callback url must not contain ipv6 zone")
+		}
+		addr = addr.Unmap()
+		if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
 			return fmt.Errorf("callback url must not point to private network")
+		}
+		if addr.Is4() {
+			b := addr.As4()
+			if b[0] == 0 || (b[0] == 100 && b[1]&0xc0 == 64) || (b[0] == 255 && b[1] == 255 && b[2] == 255 && b[3] == 255) {
+				return fmt.Errorf("callback url must not point to reserved network")
+			}
 		}
 	}
 	return nil

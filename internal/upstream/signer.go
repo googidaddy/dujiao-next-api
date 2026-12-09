@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -33,8 +34,11 @@ func Sign(secret, method, path string, timestamp int64, body []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// Verify 验证签名
+// Verify 验证签名（空密钥或空签名一律拒绝，防止未初始化凭证被空密钥伪造签名）
 func Verify(secret, method, path, signature string, timestamp int64, body []byte) bool {
+	if strings.TrimSpace(secret) == "" || strings.TrimSpace(signature) == "" {
+		return false
+	}
 	expected := Sign(secret, method, path, timestamp, body)
 	return hmac.Equal([]byte(expected), []byte(signature))
 }

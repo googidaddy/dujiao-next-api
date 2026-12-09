@@ -277,6 +277,7 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 	activeSKUIDs := make([]uint, 0, len(p.SKUs))
 	agentUnitPrices := make(map[uint]decimal.Decimal, len(p.SKUs))
 	var minExposedPrice *decimal.Decimal
+	var minExposedRetailPrice *decimal.Decimal
 	for _, s := range p.SKUs {
 		if !s.IsActive || !s.UpstreamEnabled {
 			continue
@@ -291,8 +292,13 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 			StockQuantity: stockQuantity,
 			IsActive:      s.IsActive,
 		}
-		effectivePrice := s.PriceAmount.Decimal
-		if mp, ok := h.resolveCatalogPrice(priceBook, userID, credentialID, p.ID, s.ID, s.PriceAmount.Decimal); ok {
+		retailDec := s.PriceAmount.Decimal
+		if minExposedRetailPrice == nil || retailDec.LessThan(*minExposedRetailPrice) {
+			rcp := retailDec
+			minExposedRetailPrice = &rcp
+		}
+		effectivePrice := retailDec
+		if mp, ok := h.resolveCatalogPrice(priceBook, userID, credentialID, p.ID, s.ID, retailDec); ok {
 			si.OriginalPrice = si.PriceAmount
 			si.MemberPrice = money.FromDecimal(mp).StringFixed(2)
 			si.PriceAmount = si.MemberPrice // price_amount 是实际代理结算价（专属价或独立代理阶梯价）
@@ -335,6 +341,10 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 	}
 
 	isActive := p.IsActive && p.UpstreamEnabled && len(skus) > 0
+	baseProductPrice := p.PriceAmount.Decimal
+	if minExposedRetailPrice != nil {
+		baseProductPrice = *minExposedRetailPrice
+	}
 	result := upstreamProduct{
 		ID:               p.ID,
 		Slug:             p.Slug,
@@ -344,7 +354,7 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 		Content:          p.ContentJSON,
 		Images:           p.Images,
 		Tags:             p.Tags,
-		PriceAmount:      p.PriceAmount.StringFixed(2),
+		PriceAmount:      money.FromDecimal(baseProductPrice).StringFixed(2),
 		FulfillmentType:  effectiveFulfillmentType,
 		ManualFormSchema: p.ManualFormSchemaJSON,
 		IsActive:         isActive,
@@ -354,14 +364,16 @@ func (h *Handler) toUpstreamProductWithMemberPrice(p productdomain.Product, pric
 		UpdatedAt:        p.UpdatedAt,
 	}
 
-	if minExposedPrice != nil && minExposedPrice.LessThan(p.PriceAmount.Decimal) {
+	if minExposedPrice != nil && minExposedPrice.LessThan(baseProductPrice) {
 		result.OriginalPrice = result.PriceAmount
 		result.MemberPrice = money.FromDecimal(*minExposedPrice).StringFixed(2)
 		result.PriceAmount = result.MemberPrice
-	} else if mp, ok := h.resolveCatalogPrice(priceBook, userID, credentialID, p.ID, 0, p.PriceAmount.Decimal); ok {
-		result.OriginalPrice = result.PriceAmount
-		result.MemberPrice = money.FromDecimal(mp).StringFixed(2)
-		result.PriceAmount = result.MemberPrice
+	} else if minExposedRetailPrice == nil {
+		if mp, ok := h.resolveCatalogPrice(priceBook, userID, credentialID, p.ID, 0, baseProductPrice); ok {
+			result.OriginalPrice = result.PriceAmount
+			result.MemberPrice = money.FromDecimal(mp).StringFixed(2)
+			result.PriceAmount = result.MemberPrice
+		}
 	}
 
 	return result
