@@ -175,10 +175,13 @@ func (s *PaymentService) CreateWalletRechargePayment(input CreateWalletRechargeP
 		return nil, ErrPaymentCreateFailed
 	}
 
-	// 复用支付网关下单逻辑，使用充值单号作为业务单号。
+	// 复用支付网关下单逻辑，使用充值单号作为业务单号；链核验意图绑定域隔离义务 ID 与充值有效窗口。
+	deadline := now.Add(time.Duration(s.resolveExpireMinutes()) * time.Minute)
 	virtualOrder := &orderdomain.Order{
-		OrderNo: recharge.RechargeNo,
-		UserID:  recharge.UserID,
+		ID:        paymentdomain.WalletRechargeObligationID(recharge.ID),
+		OrderNo:   recharge.RechargeNo,
+		UserID:    recharge.UserID,
+		ExpiresAt: &deadline,
 	}
 	if err := s.applyProviderPayment(CreatePaymentInput{
 		ChannelID:        input.ChannelID,
@@ -191,8 +194,19 @@ func (s *PaymentService) CreateWalletRechargePayment(input CreateWalletRechargeP
 		s.failRechargeAttempt(payment.ID)
 		return nil, err
 	}
+	if isEpusdtProvider(channel.ProviderType) && !payment.RequiresChainVerification {
+		s.failRechargeAttempt(payment.ID)
+		return nil, ErrPaymentChannelNotAllowedForRecharge
+	}
 	if s.queue != nil && s.queue.Enabled() {
 		delay := time.Duration(s.resolveExpireMinutes()) * time.Minute
+		if payment.RequiresChainVerification && payment.ExpiredAt != nil {
+			// 收银台与链上区块时间在 payment.ExpiredAt 准时关门；过期任务预留 5 分钟区块终局宽限期。
+			delay = time.Until(*payment.ExpiredAt) + 5*time.Minute
+			if delay < 5*time.Minute {
+				delay = 5 * time.Minute
+			}
+		}
 		if err := s.queue.EnqueueWalletRechargeExpire(payment.ID, delay); err != nil {
 			logger.Errorw("wallet_recharge_enqueue_timeout_expire_failed",
 				"payment_id", payment.ID,
@@ -260,8 +274,14 @@ func (s *PaymentService) ExpireWalletRechargePayment(paymentID uint) (*paymentdo
 		}
 
 		now := time.Now()
+		if payment.RequiresChainVerification && payment.ExpiredAt != nil && now.Before(payment.ExpiredAt.Add(5*time.Minute)) {
+			output = &payment
+			return nil
+		}
 		payment.Status = constants.PaymentStatusExpired
-		payment.ExpiredAt = &now
+		if !payment.RequiresChainVerification || payment.ExpiredAt == nil {
+			payment.ExpiredAt = &now
+		}
 		payment.UpdatedAt = now
 		if err := tx.Payments().Update(&payment); err != nil {
 			return ErrPaymentUpdateFailed

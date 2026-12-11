@@ -87,8 +87,15 @@
       <!-- 支付区域 -->
       <section v-if="isPending" class="mb-[18px] rounded-xl border bg-card p-[22px]">
         <h2 class="mb-4 text-lg font-bold">{{ t('rechargeOrder.paymentTitle') }}</h2>
-        <div class="mb-3.5 text-[13px] text-muted-foreground">{{ t('personalCenter.wallet.pendingHint') }}</div>
-        <div class="grid gap-[18px] md:grid-cols-2">
+        <FixedUsdtCashier
+          v-if="isFixedPayment && fixedPaymentID > 0"
+          :payment-id="fixedPaymentID"
+          :order-no="recharge.recharge_no"
+          @refresh-order="loadDetail"
+        />
+        <template v-else>
+          <div class="mb-3.5 text-[13px] text-muted-foreground">{{ t('personalCenter.wallet.pendingHint') }}</div>
+          <div class="grid gap-[18px] md:grid-cols-2">
           <div v-if="showQRCode" class="flex flex-col items-center rounded-xl border bg-secondary p-5 text-center">
             <div class="mb-3 text-[13px] text-muted-foreground">{{ t('payment.qrTitle') }}</div>
             <div class="aspect-square w-full max-w-[220px] overflow-hidden rounded-md bg-white p-2"><img :src="qrImageUrl" alt="Recharge QR" class="h-full w-full object-contain" /></div>
@@ -114,6 +121,7 @@
             <div v-if="showTelegramPayHint" class="mt-3 text-[13px] text-muted-foreground">{{ t('payment.telegramExternalHint') }}</div>
           </div>
         </div>
+        </template>
       </section>
 
       <!-- 成功 -->
@@ -130,12 +138,13 @@ import { useI18n } from 'vue-i18n'
 import { AlertCircle, CheckCircle2 } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import FixedUsdtCashier from '../../components/payment/FixedUsdtCashier.vue'
 import { useRechargeOrderDetail } from '../../composables/useRechargeOrderDetail'
 
 const { t } = useI18n()
 
 const {
-  loading, checkingPayment, recharge, payment, walletAddressCopied, qrImageUrl,
+  loading, checkingPayment, recharge, payment, isFixedPayment, fixedPaymentID, walletAddressCopied, qrImageUrl,
   isPending, payLink, showTelegramPayHint, qrUsingPayLinkFallback, showQRCode,
   cryptoWalletAddress, cryptoPaymentDetails, hasCryptoPaymentDetails, customerFeeApplied,
   rechargeStatusText, rechargeStatusVariant, formatMoney, formatDate,

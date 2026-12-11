@@ -178,13 +178,28 @@ func (h *LatestHandler) GetCashier(c *gin.Context) {
 		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
 		return
 	}
-	order, err := h.userOrders.GetOrderByUserOrderNoForTenant(tenantFromRequest(c), query.OrderNo, uid)
-	if err != nil || order == nil || order.UserID != uid || order.ParentID != nil {
-		ginutil.RespondError(c, response.CodeNotFound, "error.order_not_found", nil)
-		return
-	}
 	if h.cashier == nil {
 		ginutil.RespondError(c, response.CodeInternal, "error.payment_fetch_failed", nil)
+		return
+	}
+	order, err := h.userOrders.GetOrderByUserOrderNoForTenant(tenantFromRequest(c), query.OrderNo, uid)
+	if err != nil || order == nil || order.UserID != uid || order.ParentID != nil {
+		if rechargeReader, supported := h.cashier.(interface {
+			ReadRechargeByNo(context.Context, uint, string, uint) (paymentdomain.CashierView, error)
+		}); supported && tenantFromRequest(c).IsMain {
+			view, rErr := rechargeReader.ReadRechargeByNo(c.Request.Context(), query.PaymentID, query.OrderNo, uid)
+			if errors.Is(rErr, paymentdomain.ErrCashierNotFound) {
+				ginutil.RespondError(c, response.CodeNotFound, "error.order_not_found", nil)
+				return
+			}
+			if rErr != nil {
+				ginutil.RespondError(c, response.CodeBadRequest, "error.payment_invalid", nil)
+				return
+			}
+			response.Success(c, view)
+			return
+		}
+		ginutil.RespondError(c, response.CodeNotFound, "error.order_not_found", nil)
 		return
 	}
 	view, err := h.cashier.Read(c.Request.Context(), query.PaymentID, order.ID, uid)

@@ -90,8 +90,11 @@ func matchCandidatePayment(tx *gorm.DB, source paymentdomain.CandidateSource, c 
 		} `json:"terms"`
 	}
 	b, err := json.Marshal(p.PaymentIntent)
-	if err != nil || json.Unmarshal(b, &identity) != nil || !p.RequiresChainVerification || p.ProviderType != constants.PaymentProviderEpusdt ||
-		identity.PaymentID != p.ID || identity.OrderID != p.OrderID || identity.OrderNo != c.OrderID ||
+	decodeErr := json.Unmarshal(b, &identity)
+	validObligation := decodeErr == nil && ((p.OrderID != 0 && !paymentdomain.IsWalletRechargeObligationID(p.OrderID) && identity.OrderID == p.OrderID) ||
+		(p.OrderID == 0 && paymentdomain.IsWalletRechargeObligationID(identity.OrderID)))
+	if err != nil || decodeErr != nil || !validObligation || !p.RequiresChainVerification || p.ProviderType != constants.PaymentProviderEpusdt ||
+		identity.PaymentID != p.ID || identity.OrderNo != c.OrderID ||
 		identity.GatewayURL != source.GatewayURL || identity.PID != source.PID {
 		return nil, "identity_mismatch", nil
 	}

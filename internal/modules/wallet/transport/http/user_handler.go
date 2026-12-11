@@ -185,6 +185,10 @@ func (h *UserHandler) Recharge(c *gin.Context) {
 		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
 		return
 	}
+	if amount.LessThan(decimal.NewFromInt(100)) || !amount.Equal(amount.Truncate(0)) {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.wallet_recharge_min_100_integer", nil)
+		return
+	}
 	result, err := h.payments.CreateWalletRechargePayment(CreateRechargePaymentInput{
 		UserID: uid, ChannelID: req.ChannelID, Amount: money.FromDecimal(amount), Currency: strings.TrimSpace(req.Currency),
 		Remark: strings.TrimSpace(req.Remark), ClientIP: c.ClientIP(), Context: c.Request.Context(), RequestScheme: ginutil.RequestScheme(c),

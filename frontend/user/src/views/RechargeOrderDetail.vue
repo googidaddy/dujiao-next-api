@@ -91,10 +91,17 @@
         <!-- 支付区域（仅待支付状态） -->
         <div v-if="isPending" class="theme-float rounded-[22px] bg-card p-5 md:p-6">
           <h2 class="mb-4 text-[17px] font-bold">{{ t('rechargeOrder.paymentTitle') }}</h2>
-          <div v-if="isPending" class="mb-3 text-xs text-muted-foreground">
-            {{ t('personalCenter.wallet.pendingHint') }}
-          </div>
-          <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <FixedUsdtCashier
+            v-if="isFixedPayment && fixedPaymentID > 0"
+            :payment-id="fixedPaymentID"
+            :order-no="recharge.recharge_no"
+            @refresh-order="loadDetail"
+          />
+          <template v-else>
+            <div v-if="isPending" class="mb-3 text-xs text-muted-foreground">
+              {{ t('personalCenter.wallet.pendingHint') }}
+            </div>
+            <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
             <div v-if="showQRCode" class="rounded-2xl bg-secondary/60 p-4">
               <div class="mb-3 text-sm font-semibold text-foreground">{{ t('payment.qrTitle') }}</div>
               <div class="flex items-center justify-center">
@@ -138,6 +145,7 @@
               </div>
             </div>
           </div>
+          </template>
         </div>
 
         <!-- 支付成功提示 -->
@@ -155,12 +163,13 @@ import { ExternalLink } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import EmptyState from '../components/EmptyState.vue'
+import FixedUsdtCashier from '../components/payment/FixedUsdtCashier.vue'
 import { useRechargeOrderDetail } from '../composables/useRechargeOrderDetail'
 
 const { t } = useI18n()
 
 const {
-  loading, checkingPayment, recharge, payment, walletAddressCopied, qrImageUrl,
+  loading, checkingPayment, recharge, payment, isFixedPayment, fixedPaymentID, walletAddressCopied, qrImageUrl,
   isPending, payLink, showTelegramPayHint, qrUsingPayLinkFallback, showQRCode,
   cryptoWalletAddress, cryptoPaymentDetails, hasCryptoPaymentDetails, customerFeeApplied,
   rechargeStatusText, rechargeStatusVariant, formatMoney, formatDate,

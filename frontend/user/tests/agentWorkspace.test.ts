@@ -78,13 +78,42 @@ test('user agent workspace source and 3 locales contain zero upstream or retail-
     const raw = readFileSync(jsonPath, 'utf-8')
     const parsed = JSON.parse(raw)
     assert.equal(typeof parsed?.agentWorkspace?.brandTitle, 'string', `missing agentWorkspace.brandTitle in ${loc}`)
+    assert.equal(typeof parsed?.agentWorkspace?.apiSyncNotice, 'string', `missing agentWorkspace.apiSyncNotice in ${loc}`)
+    assert.equal(typeof parsed?.agentWorkspace?.recharge?.minAmountHint, 'string', `missing minAmountHint in ${loc}`)
     assert.equal(
       typeof parsed?.personalCenter?.apiPanel?.workspaceOpenBtn,
       'string',
       `missing workspaceOpenBtn in ${loc}`,
     )
+    assert.equal(
+      typeof parsed?.personalCenter?.apiPanel?.copiedInline,
+      'string',
+      `missing copiedInline in ${loc}`,
+    )
     for (const word of forbidden) {
       assert.equal(raw.toLowerCase().includes(word.toLowerCase()), false, `forbidden keyword ${word} in ${loc}.json`)
     }
+  }
+})
+
+test('ApiPanel, AgentWorkspace, and RechargeOrderDetail templates enforce modernized UX and FixedUsdtCashier parity', () => {
+  const apiPanel = readFileSync(resolve(import.meta.dirname, '../src/views/personal/ApiPanel.vue'), 'utf-8')
+  assert.equal(apiPanel.includes('hasViewedSecret'), false, 'obsolete first-generate banner must be removed')
+  assert.equal(apiPanel.includes('copyWorkspaceUrl'), false, 'copy workspace URL button must be removed')
+  assert.equal(apiPanel.includes("copiedTarget === 'secret'"), true, 'inline secret copied state must exist')
+
+  const workspace = readFileSync(resolve(import.meta.dirname, '../src/agent/AgentWorkspace.vue'), 'utf-8')
+  assert.equal(workspace.includes('moreExpanded'), false, 'collapsible more nav must be flattened')
+  assert.equal(workspace.includes('rechargeForm.amount.trim'), false, 'unsafe .trim() on amount must not exist')
+  assert.equal(workspace.includes('activeBatchCodes.length <= 200'), true, 'batch status check cap must match 200')
+  assert.equal(workspace.includes('apiSyncNotice'), true, 'sync notice must appear in embedded API tab')
+
+  for (const tpl of [
+    '../src/views/RechargeOrderDetail.vue',
+    '../src/templates/vault/RechargeOrderDetail.vue',
+    '../src/templates/atelier/RechargeOrderDetail.vue',
+  ]) {
+    const src = readFileSync(resolve(import.meta.dirname, tpl), 'utf-8')
+    assert.equal(src.includes('FixedUsdtCashier'), true, `FixedUsdtCashier missing in ${tpl}`)
   }
 })

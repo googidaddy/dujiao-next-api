@@ -7,10 +7,25 @@ import (
 
 	"github.com/dujiao-next/internal/constants"
 	od "github.com/dujiao-next/internal/modules/order/domain"
+	walletdomain "github.com/dujiao-next/internal/modules/wallet/domain"
 	"github.com/shopspring/decimal"
 )
 
-var ErrCashierIneligible = errors.New("fixed payment order is not eligible")
+var (
+	ErrCashierIneligible = errors.New("fixed payment order is not eligible")
+	ErrCashierNotFound   = errors.New("fixed payment obligation not found")
+)
+
+// ValidateFixedRecharge validates persisted wallet recharge obligations.
+func ValidateFixedRecharge(r *walletdomain.RechargeOrder) error {
+	if r == nil || r.ID == 0 || r.UserID == 0 || r.PaymentID == 0 || strings.TrimSpace(r.RechargeNo) == "" ||
+		r.DeletedAt != nil || r.PaidAt != nil || r.Status != constants.WalletRechargeStatusPending ||
+		!r.RefundedAmount.Decimal.IsZero() || !r.Amount.Decimal.IsPositive() || !r.PayableAmount.Decimal.IsPositive() ||
+		r.FeeAmount.Decimal.IsNegative() || r.FeeRate.Decimal.IsNegative() || strings.TrimSpace(r.Currency) == "" {
+		return ErrCashierIneligible
+	}
+	return nil
+}
 
 // ValidateFixedOrder checks persisted obligations, not a frontend projection
 // (which may flatten child items or mask upstream fulfillment as manual).

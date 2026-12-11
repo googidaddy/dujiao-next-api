@@ -566,7 +566,56 @@ func (s *PaymentService) markOrderPaid(tx paymentcontract.Transaction, order *or
 // ApplyChainSettlement is a transaction-only integration port, with no HTTP
 // route. The settlement coordinator owns all proof/ownership/lifecycle checks.
 func (s *PaymentService) ApplyChainSettlement(tx paymentcontract.SettlementTransaction, order *orderdomain.Order, payment *paymentdomain.Payment, now time.Time) error {
-	if !payment.RequiresChainVerification || order.UserID == 0 {
+	if payment == nil || !payment.RequiresChainVerification {
+		return ErrPaymentInvalid
+	}
+	if order == nil && payment.OrderID == 0 {
+		if s.walletSvc == nil {
+			return walletcontract.ErrAccountNotFound
+		}
+		siteCurrency := constants.SiteCurrencyDefault
+		if s.settingService != nil {
+			var err error
+			siteCurrency, err = s.settingService.GetSiteCurrency(constants.SiteCurrencyDefault)
+			if err != nil {
+				return err
+			}
+		}
+		walletTx := tx.Wallets()
+		rechargeRepo := walletTx.Wallets()
+		recharge, err := rechargeRepo.GetRechargeOrderByPaymentIDForUpdate(payment.ID)
+		if err != nil {
+			return err
+		}
+		if recharge == nil || recharge.UserID == 0 || recharge.PaymentID != payment.ID ||
+			recharge.Status != constants.WalletRechargeStatusPending || recharge.PaidAt != nil ||
+			!strings.EqualFold(strings.TrimSpace(recharge.Currency), siteCurrency) {
+			return ErrPaymentInvalid
+		}
+		user, err := tx.Users().GetByID(recharge.UserID)
+		if err != nil {
+			return err
+		}
+		if user == nil {
+			return ErrPaymentInvalid
+		}
+		payment.Status = constants.PaymentStatusSuccess
+		payment.PaidAt, payment.UpdatedAt, payment.IntentRetryAt = &now, now, nil
+		if err := tx.Payments().Update(payment); err != nil {
+			return err
+		}
+		if _, err := s.walletSvc.ApplyRechargePayment(walletTx, recharge); err != nil {
+			return err
+		}
+		recharge.Status = constants.WalletRechargeStatusSuccess
+		recharge.PaidAt = &now
+		recharge.UpdatedAt = now
+		if err := rechargeRepo.UpdateRechargeOrder(recharge); err != nil {
+			return err
+		}
+		return tx.MemberLevelUsers().IncrementTotalRecharged(recharge.UserID, recharge.Amount.Decimal)
+	}
+	if order == nil || order.UserID == 0 {
 		return ErrPaymentInvalid
 	}
 	user, err := tx.Users().GetByID(order.UserID)

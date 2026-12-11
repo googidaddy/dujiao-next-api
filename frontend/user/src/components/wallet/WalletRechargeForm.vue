@@ -6,9 +6,9 @@
         <Label class="mb-2 block">{{ t('personalCenter.wallet.amountLabel') }}</Label>
         <Input
           :model-value="amount"
-          @update:model-value="(v) => $emit('update:amount', String(v).trim())"
+          @update:model-value="(v) => $emit('update:amount', String(v ?? '').replace(/[^\d]/g, '').replace(/^0+/, ''))"
           type="text"
-          inputmode="decimal"
+          inputmode="numeric"
           :placeholder="t('personalCenter.wallet.amountPlaceholder')"
           class="h-11"
         />

@@ -362,14 +362,16 @@ func IntentDeadline(saved jsonmap.JSON) (time.Time, error) {
 // Bound terms are validated separately; this also audits unbound history.
 func readSavedAuthorization(p paymentdomain.Payment) (*PaymentIntent, error) {
 	i, err := decodeIntent(p.PaymentIntent)
-	if err != nil || !p.RequiresChainVerification || p.ProviderType != constants.PaymentProviderEpusdt || i.PaymentID != p.ID || i.OrderID != p.OrderID || i.OrderNo != p.GatewayOrderNo ||
+	validObligation := err == nil && ((p.OrderID != 0 && !paymentdomain.IsWalletRechargeObligationID(p.OrderID) && i.OrderID == p.OrderID) ||
+		(p.OrderID == 0 && paymentdomain.IsWalletRechargeObligationID(i.OrderID)))
+	if err != nil || !validObligation || !p.RequiresChainVerification || p.ProviderType != constants.PaymentProviderEpusdt || i.PaymentID != p.ID || i.OrderNo != p.GatewayOrderNo ||
 		i.FiatAmount != p.Amount.Decimal.String() || i.Currency != strings.ToUpper(p.Currency) || i.CreatedAtMs <= 0 || i.ExpiresAtMs <= i.CreatedAtMs {
 		return nil, paymentcontract.ErrChainMismatch
 	}
 	cfg := &Config{FixedPaymentIntent: true, QuotePolicy: &i.Policy, GatewayURL: i.GatewayURL, PID: i.PID, SecretKey: "local-validation-only", OrderMode: constants.PaymentEpusdtOrderModeTransaction,
 		Token: "usdt", Network: i.Network, Currency: strings.ToLower(i.Currency), NotifyURL: i.NotifyURL, ReturnURL: i.ReturnURL}
 	deadline := time.UnixMilli(i.ExpiresAtMs)
-	rebuilt, err := PrepareIntent(cfg, CreateInput{OrderNo: i.OrderNo, Amount: i.FiatAmount, Name: i.Name, NotifyURL: i.NotifyURL, ReturnURL: i.ReturnURL}, p.ID, p.OrderID, i.Currency, &deadline, nil, time.UnixMilli(i.CreatedAtMs))
+	rebuilt, err := PrepareIntent(cfg, CreateInput{OrderNo: i.OrderNo, Amount: i.FiatAmount, Name: i.Name, NotifyURL: i.NotifyURL, ReturnURL: i.ReturnURL}, p.ID, i.OrderID, i.Currency, &deadline, nil, time.UnixMilli(i.CreatedAtMs))
 	if err != nil {
 		return nil, paymentcontract.ErrChainMismatch
 	}
@@ -388,7 +390,7 @@ func readSavedAuthorization(p paymentdomain.Payment) (*PaymentIntent, error) {
 // Even an explicit null/empty terms key is suspicious: our writer omits it.
 // Expiry/deletion never converts a previously bound payment into this state.
 func ValidUnboundHistory(p paymentdomain.Payment) bool {
-	if p.ID == 0 || p.OrderID == 0 || p.GatewayOrderNo == "" || p.ProviderRef != "" || len(p.SettlementBasis) != 64 {
+	if p.ID == 0 || p.GatewayOrderNo == "" || p.ProviderRef != "" || len(p.SettlementBasis) != 64 {
 		return false
 	}
 	if _, present := p.PaymentIntent["terms"]; present {

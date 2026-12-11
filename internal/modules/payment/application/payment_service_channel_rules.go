@@ -158,7 +158,7 @@ func (s *PaymentService) GetWalletRechargeChannels() ([]paymentdomain.PaymentCha
 	}
 	filteredByProvider := make([]paymentdomain.PaymentChannel, 0, len(channels))
 	for _, channel := range channels {
-		if !isEpusdtProvider(channel.ProviderType) {
+		if !isEpusdtProvider(channel.ProviderType) || (isFixedEpusdtChannel(channel) && matchesChannelPaymentType(channel, constants.PaymentTypeWallet)) {
 			filteredByProvider = append(filteredByProvider, channel)
 		}
 	}
@@ -231,6 +231,9 @@ func (s *PaymentService) GetAvailableChannels(filter AvailablePaymentChannelFilt
 			!matchesChannelPaymentType(channel, filter.PaymentType) {
 			continue
 		}
+		if filter.PaymentType == constants.PaymentTypeWallet && s.validateWalletRechargeChannel(channel.ID) != nil {
+			continue
+		}
 		item := map[string]interface{}{
 			"id": channel.ID, "name": channel.Name,
 			"provider_type": channel.ProviderType, "channel_type": channel.ChannelType,
@@ -261,6 +264,14 @@ func matchesChannelAmount(channel paymentdomain.PaymentChannel, targetAmount *mo
 
 func isEpusdtProvider(provider string) bool {
 	return strings.EqualFold(strings.TrimSpace(provider), constants.PaymentProviderEpusdt)
+}
+
+func isFixedEpusdtChannel(channel paymentdomain.PaymentChannel) bool {
+	if !isEpusdtProvider(channel.ProviderType) || len(channel.ConfigJSON) == 0 {
+		return false
+	}
+	fixed, ok := channel.ConfigJSON["fixed_payment_intent"].(bool)
+	return ok && fixed
 }
 
 func matchesChannelRole(channel paymentdomain.PaymentChannel, user *userdomain.User) bool {
@@ -300,7 +311,13 @@ func matchesChannelMemberLevel(channel paymentdomain.PaymentChannel, user *userd
 
 func matchesChannelPaymentType(channel paymentdomain.PaymentChannel, paymentType string) bool {
 	if isEpusdtProvider(channel.ProviderType) && paymentType != "" && paymentType != constants.PaymentTypeOrder {
-		return false
+		if paymentType != constants.PaymentTypeWallet || !isFixedEpusdtChannel(channel) {
+			return false
+		}
+		// Fixed Epusdt channels must explicitly opt into wallet recharges via payment_types.
+		if len(channel.PaymentTypes) == 0 {
+			return false
+		}
 	}
 	if len(channel.PaymentTypes) == 0 || paymentType == "" {
 		return true

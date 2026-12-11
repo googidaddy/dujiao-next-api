@@ -12,6 +12,7 @@ import (
 	od "github.com/dujiao-next/internal/modules/order/domain"
 	pc "github.com/dujiao-next/internal/modules/payment/contract"
 	pd "github.com/dujiao-next/internal/modules/payment/domain"
+	wd "github.com/dujiao-next/internal/modules/wallet/domain"
 )
 
 type Service struct {
@@ -66,6 +67,57 @@ func (s *Service) Run(ctx context.Context) error {
 			}
 			if state != "settled" {
 				return finish(state, code)
+			}
+			if p != nil && p.OrderID == 0 {
+				if o != nil || p.ID != w.Payment.ID || !p.RequiresChainVerification || p.DeletedAt != nil || p.SupersededAt != nil || p.ProviderType != constants.PaymentProviderEpusdt || p.ProviderRef != w.Payment.ProviderRef || p.GatewayOrderNo != w.Payment.GatewayOrderNo {
+					return finish("manual", "payment_identity_changed")
+				}
+				recharge, rErr := tx.Wallets().Wallets().GetRechargeOrderByPaymentIDForUpdate(p.ID)
+				if rErr != nil {
+					return rErr
+				}
+				if recharge == nil || recharge.PaymentID != p.ID {
+					return finish("manual", "payment_identity_changed")
+				}
+				current, err := reader.ReadChainExpectation(*p)
+				if err != nil || current != expected || p.SettlementBasis == "" || p.SettlementBasis != pd.RechargeBasis(*p, *recharge) {
+					return finish("manual", "authorization_changed")
+				}
+				if code := validateRecharge(*p, *recharge, expected); code != "" {
+					return finish("manual", code)
+				}
+				if !validProof(proof, expected, now) {
+					return finish("chain_checked", "proof_stale_or_invalid")
+				}
+				obligationID := pd.WalletRechargeObligationID(recharge.ID)
+				a, err := tx.Allocation(p.ID)
+				if err != nil {
+					return err
+				}
+				if obligationID == 0 || a == nil || a.OrderID != obligationID || a.SlotKey != expected.SlotKey() || a.Snapshot != pd.RechargeSettlementSnapshot(*p, *recharge) || a.Network != expected.Network || a.Contract != expected.Contract || a.Recipient != expected.Recipient || a.RawAmount != expected.RawAmount {
+					return finish("manual", "allocation_missing_or_changed")
+				}
+				if a.CreatedAt.IsZero() || a.CreatedAt.UnixMilli() < expected.CreatedAtMs || proof.BlockTimeMs < a.CreatedAt.UnixMilli() {
+					return finish("manual", "before_merchant_allocation")
+				}
+				body, err := json.Marshal(proof)
+				if err != nil {
+					return err
+				}
+				consumed, err := tx.ConsumeEvent(pd.EventConsumption{EventKey: proof.EventKey(), PaymentID: p.ID, OrderID: obligationID, EvidenceID: e.ID, AllocationID: a.ID, Proof: string(body), CreatedAt: now})
+				if err != nil {
+					return err
+				}
+				if !consumed {
+					return finish("manual", "event_or_order_already_consumed")
+				}
+				if err := s.Apply(tx, nil, p, now); err != nil {
+					return err
+				}
+				if err := tx.AddPaymentEffects(rechargeEffects(*p, obligationID, now)); err != nil {
+					return err
+				}
+				return finish("settled", "independent_settlement")
 			}
 			if p == nil || o == nil || p.OrderID != o.ID || p.ID != w.Payment.ID || !p.RequiresChainVerification || p.DeletedAt != nil || p.SupersededAt != nil || p.ProviderType != constants.PaymentProviderEpusdt || p.ProviderRef != w.Payment.ProviderRef || p.GatewayOrderNo != w.Payment.GatewayOrderNo {
 				return finish("manual", "payment_identity_changed")
@@ -185,6 +237,46 @@ func validateOrder(p pd.Payment, o od.Order, e pd.ChainExpectation) string {
 		}
 	}
 	return ""
+}
+
+func validateRecharge(p pd.Payment, r wd.RechargeOrder, e pd.ChainExpectation) string {
+	if r.UserID == 0 || r.DeletedAt != nil || r.PaidAt != nil || r.Status != constants.WalletRechargeStatusPending || !r.RefundedAmount.Decimal.IsZero() {
+		return "recharge_not_payable"
+	}
+	if p.Status != constants.PaymentStatusPending || p.PaidAt != nil || p.ExceptionCode != "" {
+		return "payment_not_payable"
+	}
+	if p.ExpiredAt == nil || e.ExpiresAtMs != p.ExpiredAt.UnixMilli() {
+		return "recharge_window_changed"
+	}
+	if !strings.EqualFold(p.Currency, r.Currency) || !p.Amount.Decimal.IsPositive() || !r.Amount.Decimal.IsPositive() || p.FeeAmount.Decimal.IsNegative() ||
+		!p.Amount.Decimal.Equal(r.PayableAmount.Decimal) || !p.FeeAmount.Decimal.Equal(r.FeeAmount.Decimal) {
+		return "economic_facts_invalid"
+	}
+	covered := p.Amount.Decimal
+	switch p.FeePolicy {
+	case constants.PaymentFeePolicyCustomerSurcharge:
+		covered = covered.Sub(p.FeeAmount.Decimal)
+	case constants.PaymentFeePolicyNone:
+		if !p.FeeAmount.Decimal.IsZero() {
+			return "economic_facts_invalid"
+		}
+	case constants.PaymentFeePolicyMerchantAbsorbed:
+	default:
+		return "economic_facts_invalid"
+	}
+	if !covered.IsPositive() || !covered.Equal(r.Amount.Decimal) {
+		return "economic_facts_invalid"
+	}
+	return ""
+}
+
+func rechargeEffects(p pd.Payment, obligationID uint, now time.Time) []pd.PaymentEffect {
+	var rows []pd.PaymentEffect
+	for _, kind := range []string{"recharge_member_level", "recharge_notification", "recharge_bot"} {
+		rows = append(rows, pd.PaymentEffect{PaymentID: p.ID, OrderID: obligationID, Kind: kind, State: "pending", CreatedAt: now})
+	}
+	return rows
 }
 
 func validProof(p *pd.ChainProof, e pd.ChainExpectation, now time.Time) bool {

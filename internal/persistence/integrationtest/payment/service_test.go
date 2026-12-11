@@ -16,9 +16,11 @@ import (
 	cd "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	fd "github.com/dujiao-next/internal/modules/fulfillment/domain"
 	ud "github.com/dujiao-next/internal/modules/identity/user/domain"
+	userstore "github.com/dujiao-next/internal/modules/identity/user/infrastructure/gormstore"
 	od "github.com/dujiao-next/internal/modules/order/domain"
 	os "github.com/dujiao-next/internal/modules/order/infrastructure/gormstore"
 	app "github.com/dujiao-next/internal/modules/payment/application"
+	"github.com/dujiao-next/internal/modules/payment/application/cashier"
 	"github.com/dujiao-next/internal/modules/payment/application/settlement"
 	pc "github.com/dujiao-next/internal/modules/payment/contract"
 	pd "github.com/dujiao-next/internal/modules/payment/domain"
@@ -26,13 +28,18 @@ import (
 	"github.com/dujiao-next/internal/modules/payment/infrastructure/gateway/epusdt"
 	"github.com/dujiao-next/internal/modules/payment/infrastructure/gateway/provider"
 	store "github.com/dujiao-next/internal/modules/payment/infrastructure/gormstore"
+	walletapp "github.com/dujiao-next/internal/modules/wallet/application"
 	wd "github.com/dujiao-next/internal/modules/wallet/domain"
+	walletstore "github.com/dujiao-next/internal/modules/wallet/infrastructure/gormstore"
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/shared/jsonslice"
 	"github.com/dujiao-next/internal/shared/money"
 	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"net/http"
+	"net/http/httptest"
 )
 
 type verifier struct {
@@ -63,7 +70,7 @@ func openDB(t *testing.T, path string) *gorm.DB {
 	// One real SQLite connection serializes writers; goroutine races still exercise leases.
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&pd.AutomationControl{}, &pd.Payment{}, &pd.Allocation{}, &pd.EventConsumption{}, &pd.PaymentEffect{}, &pd.RecipientReceipt{}, &pd.CandidateReceipt{}, &pd.CandidateEvidence{}, &ud.User{}, &od.Order{}, &od.OrderItem{}, &fd.Fulfillment{}, &cd.Product{}, &wd.Account{}, &wd.Transaction{}); err != nil {
+	if err := db.AutoMigrate(&pd.AutomationControl{}, &pd.PaymentChannel{}, &pd.Payment{}, &pd.Allocation{}, &pd.EventConsumption{}, &pd.PaymentEffect{}, &pd.RecipientReceipt{}, &pd.CandidateSubscription{}, &pd.CandidateReceipt{}, &pd.CandidateEvidence{}, &ud.User{}, &od.Order{}, &od.OrderItem{}, &fd.Fulfillment{}, &cd.Product{}, &wd.Account{}, &wd.Transaction{}, &wd.RechargeOrder{}); err != nil {
 		t.Fatal(err)
 	}
 	// Synthetic test acceptance; production migrations only create the closed row.
@@ -446,5 +453,243 @@ func TestAllocationCompetingPaymentClaims(t *testing.T) {
 	}
 	if won != 1 || count(t, db, &pd.Allocation{}) != 1 {
 		t.Fatal("competing allocations did not have one owner")
+	}
+}
+
+func TestWalletRechargeFixedIntentCashierAndIndependentSettlement(t *testing.T) {
+	db := openDB(t, filepath.Join(t.TempDir(), "merchant-wallet.db"))
+	recipient := "0x" + strings.Repeat("2", 40)
+	var gatewaySeq int64
+	var mu sync.Mutex
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			OrderID            string  `json:"order_id"`
+			Amount             float64 `json:"amount"`
+			PaymentExpiresAtMs int64   `json:"payment_expires_at_ms"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode gateway req: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		gatewaySeq++
+		seq := gatewaySeq
+		mu.Unlock()
+		nowMs := time.Now().UnixMilli()
+		expSec := req.PaymentExpiresAtMs / 1000
+		expMs := expSec * 1000
+		actual := decimal.RequireFromString("14").Add(decimal.NewFromInt(seq).Mul(decimal.RequireFromString("0.0001")))
+		raw := actual.Shift(18).StringFixed(0)
+		resp := map[string]interface{}{
+			"status_code": 200,
+			"data": map[string]interface{}{
+				"trade_id":        fmt.Sprintf("fixed-recharge-trade-%d", seq),
+				"order_id":        req.OrderID,
+				"status":          1,
+				"amount":          100,
+				"actual_amount":   json.Number(actual.String()),
+				"currency":        "CNY",
+				"token":           "USDT",
+				"receive_address": recipient,
+				"expiration_time": expSec,
+				"payment_terms": map[string]interface{}{
+					"version":        1,
+					"trade_id":       fmt.Sprintf("fixed-recharge-trade-%d", seq),
+					"order_id":       req.OrderID,
+					"api_key_id":     9,
+					"network":        "binance",
+					"token":          "USDT",
+					"contract":       "0x55d398326f99059ff775485246999027b3197955",
+					"decimals":       18,
+					"recipient":      recipient,
+					"raw_amount":     raw,
+					"fiat_amount":    "100",
+					"currency":       "CNY",
+					"request_amount": "100",
+					"rate":           "0.14",
+					"created_at_ms":  nowMs,
+					"expires_at_ms":  expMs,
+				},
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer gw.Close()
+
+	// Seed Product Order #1 first so both Order #1 and RechargeOrder #1 share SQL ID = 1!
+	orderPayment, productOrder := seed(t, db, 1, 9)
+
+	channelStore := store.NewChannelStore(db)
+	channel := &pd.PaymentChannel{
+		Name:            "USDT-BEP20",
+		ProviderType:    constants.PaymentProviderEpusdt,
+		ChannelType:     "epusdt",
+		InteractionMode: constants.PaymentInteractionQR,
+		IsActive:        true,
+		PaymentRoles:    jsonslice.Strings{constants.PaymentRoleMember},
+		PaymentTypes:    jsonslice.Strings{constants.PaymentTypeOrder, constants.PaymentTypeWallet},
+		ConfigJSON: jsonmap.JSON{
+			"fixed_payment_intent": true,
+			"gateway_url":          gw.URL,
+			"pid":                  "1000",
+			"secret_key":           "test-secret",
+			"order_mode":           "transaction",
+			"payment_type":         "Gmpay",
+			"token":                "usdt",
+			"network":              "binance",
+			"currency":             "cny",
+			"notify_url":           "https://shop.example/notify",
+			"return_url":           "https://shop.example/return",
+			"quote_policy": map[string]interface{}{
+				"version":          "q1",
+				"rate":             "0.14",
+				"precision":        4,
+				"max_tail":         "0.0099",
+				"lifetime_seconds": 900,
+				"recipient":        recipient,
+			},
+		},
+	}
+	must(t, db.Create(channel).Error)
+
+	repo := store.New(db, "test-only-guest-secret-32-bytes")
+	wStore := walletstore.New(db)
+	wSvc := walletapp.NewService(walletapp.Options{Repository: wStore, Transactions: wStore})
+	uStore := userstore.New(db)
+	reg := provider.NewRegistry()
+	reg.Register(constants.PaymentProviderEpusdt, "", epusdtadapter.NewEpusdtAdapter())
+
+	paymentSvc := app.NewPaymentService(app.PaymentServiceOptions{
+		OrderStore:              os.New(db, "test-only-guest-secret-32-bytes"),
+		PaymentStore:            repo,
+		ChannelStore:            channelStore,
+		WalletRepo:              wStore,
+		WalletService:           wSvc,
+		UserStore:               uStore,
+		ExpireMinutes:           15,
+		PaymentProviderRegistry: reg,
+	})
+	settlementSvc := &settlement.Service{
+		Store:    repo,
+		Registry: reg,
+		Verifier: &verifier{},
+		Apply:    paymentSvc.ApplyChainSettlement,
+	}
+	cashierSvc := &cashier.Service{
+		Store:    repo,
+		Registry: reg,
+		Enabled:  true,
+	}
+
+	created, err := paymentSvc.CreateWalletRechargePayment(app.CreateWalletRechargePaymentInput{
+		UserID:    1,
+		ChannelID: channel.ID,
+		Amount:    amt(100),
+		Currency:  "CNY",
+		Context:   context.Background(),
+	})
+	must(t, err)
+	if created.Recharge.ID != 1 || !created.Payment.RequiresChainVerification || created.Payment.OrderID != 0 || created.Payment.PayURL != "" || created.Payment.QRCode != "" {
+		t.Fatalf("unexpected created recharge payment: recharge=%+v payment=%+v", created.Recharge, created.Payment)
+	}
+
+	// Cashier exposes merchant-validated terms to the owner and blocks wrong user/no.
+	view, err := cashierSvc.ReadRechargeByNo(context.Background(), created.Payment.ID, created.Recharge.RechargeNo, 1)
+	must(t, err)
+	if view.State != "ready" || view.Details == nil || view.Details.Recipient != recipient || view.Details.Amount != "14.0001" {
+		t.Fatalf("unexpected cashier view: %+v", view)
+	}
+	if _, err := cashierSvc.ReadRechargeByNo(context.Background(), created.Payment.ID, created.Recharge.RechargeNo, 999); !errors.Is(err, pd.ErrCashierNotFound) {
+		t.Fatalf("wrong user cashier not rejected: %v", err)
+	}
+
+	// Forged unverified HTTP callback MUST be rejected and credit 0 balance.
+	if _, err := paymentSvc.HandleCallback(app.PaymentCallbackInput{
+		PaymentID:   created.Payment.ID,
+		OrderNo:     created.Recharge.RechargeNo,
+		ChannelID:   channel.ID,
+		Status:      constants.PaymentStatusSuccess,
+		ProviderRef: created.Payment.ProviderRef,
+		Amount:      amt(100),
+		Currency:    "CNY",
+	}); !errors.Is(err, app.ErrPaymentInvalid) {
+		t.Fatalf("forged HTTP callback was not blocked: %v", err)
+	}
+	if count(t, db, &wd.Transaction{}) != 0 {
+		t.Fatal("forged HTTP callback credited wallet")
+	}
+
+	// Ingest candidate & run dual-RPC verified settlement for Wallet Recharge #1.
+	rechargeHash := "0x" + strings.Repeat("d", 64)
+	must(t, repo.CommitCandidates(context.Background(), pd.CandidateSource{GatewayURL: gw.URL, PID: "1000"}, []pd.TransferCandidate{{
+		ID:              "101",
+		OrderID:         created.Payment.GatewayOrderNo,
+		TradeID:         created.Payment.ProviderRef,
+		Network:         "binance",
+		TransactionHash: rechargeHash,
+	}}))
+	var ev pd.CandidateEvidence
+	must(t, db.Order("id DESC").First(&ev).Error)
+	if ev.MatchState != "awaiting_chain_check" || ev.PaymentID == nil || *ev.PaymentID != created.Payment.ID {
+		t.Fatalf("candidate did not match wallet recharge payment: %+v", ev)
+	}
+	must(t, db.Model(&ev).Updates(map[string]interface{}{"check_state": "chain_checked"}).Error)
+
+	// Replay the same tx hash + distinct tx hash against Product Order #1 (`ID == 1 == Recharge.ID`)!
+	evidence(t, db, orderPayment, "102", rechargeHash)
+	evidence(t, db, orderPayment, "103", "0x"+strings.Repeat("e", 64))
+
+	must(t, settlementSvc.Run(context.Background()))
+	must(t, settlementSvc.Run(context.Background()))
+
+	// Wallet Recharge #1 credited exactly once: 100.00 balance, total_recharged = 100.00.
+	var recharged wd.RechargeOrder
+	must(t, db.First(&recharged, created.Recharge.ID).Error)
+	if recharged.Status != constants.WalletRechargeStatusSuccess || recharged.PaidAt == nil {
+		t.Fatalf("wallet recharge did not settle: %+v", recharged)
+	}
+	var account wd.Account
+	must(t, db.Where("user_id = ?", 1).First(&account).Error)
+	if account.Balance.String() != "100.00" || count(t, db, &wd.Transaction{}) != 1 {
+		t.Fatalf("unexpected wallet balance/txns: balance=%s txns=%d", account.Balance.String(), count(t, db, &wd.Transaction{}))
+	}
+	var user ud.User
+	must(t, db.First(&user, 1).Error)
+	if user.TotalRecharged.String() != "100.00" {
+		t.Fatalf("total_recharged=%s want 100.00", user.TotalRecharged.String())
+	}
+
+	// Product Order #1 ALSO settled via its distinct tx hash (103) without colliding on order_id = 1!
+	var paidOrder od.Order
+	must(t, db.First(&paidOrder, productOrder.ID).Error)
+	if paidOrder.Status != constants.OrderStatusPaid {
+		t.Fatalf("product order #1 blocked by wallet recharge #1: status=%s", paidOrder.Status)
+	}
+	if count(t, db, &pd.EventConsumption{}) != 2 {
+		t.Fatalf("expected 2 disjoint event consumptions (recharge #1 + order #1), got %d", count(t, db, &pd.EventConsumption{}))
+	}
+
+	// Execute outbox effects for Wallet Recharge #1.
+	var rechargeEffects []pd.PaymentEffect
+	must(t, db.Where("payment_id = ?", created.Payment.ID).Find(&rechargeEffects).Error)
+	if len(rechargeEffects) != 3 {
+		t.Fatalf("expected 3 recharge effects, got %d", len(rechargeEffects))
+	}
+	for range rechargeEffects {
+		leased, lErr := repo.LeasePaymentEffects(context.Background(), time.Now())
+		must(t, lErr)
+		for _, item := range leased {
+			if item.PaymentID != created.Payment.ID {
+				continue
+			}
+			done, hErr := paymentSvc.HandlePaymentEffect(context.Background(), item)
+			must(t, hErr)
+			if !done {
+				t.Fatalf("recharge effect %s not completed", item.Kind)
+			}
+			must(t, repo.FinishPaymentEffect(context.Background(), item, "done", "ok", time.Now()))
+		}
 	}
 }

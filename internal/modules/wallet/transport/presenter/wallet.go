@@ -102,6 +102,7 @@ func NewWalletRechargeRespList(orders []walletdomain.RechargeOrder) []WalletRech
 
 // WalletRechargePaymentPayload 钱包充值支付响应载荷
 type WalletRechargePaymentPayload struct {
+	FixedPayment    bool                `json:"fixed_payment"`
 	Recharge        *WalletRechargeResp `json:"recharge,omitempty"`
 	RechargeNo      string              `json:"recharge_no,omitempty"`
 	RechargeStatus  string              `json:"recharge_status,omitempty"`
@@ -135,6 +136,7 @@ func NewWalletRechargePaymentPayload(recharge *walletdomain.RechargeOrder, payme
 		p.Account = &a
 	}
 	if payment != nil {
+		p.FixedPayment = payment.RequiresChainVerification
 		p.PaymentID = &payment.ID
 		p.ProviderType = payment.ProviderType
 		p.ChannelType = payment.ChannelType
@@ -153,6 +155,9 @@ func NewWalletRechargePaymentPayload(recharge *walletdomain.RechargeOrder, payme
 		p.ChainAmount = info.ChainAmount
 		p.Chain = info.Chain
 		p.TokenID = info.TokenID
+		if p.FixedPayment {
+			p.PayURL, p.QRCode, p.WalletAddress, p.ChainAmount, p.Chain, p.TokenID = "", "", "", "", "", ""
+		}
 	}
 	return p
 	// 排除 Payment 的：OrderID、ChannelID、Amount、FeeRate、FixedFee、FeeAmount、Currency、

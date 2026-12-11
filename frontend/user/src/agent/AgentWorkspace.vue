@@ -26,7 +26,7 @@
           </router-link>
         </div>
 
-        <!-- Primary Navigation (No "日常高频" header, no right-side tag noise, numeric badge only on batches) -->
+        <!-- Primary Navigation (Flat 5 first-level items, numeric badge only on batches) -->
         <nav class="flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0">
           <button
             type="button"
@@ -70,66 +70,55 @@
               {{ batchPagination.total }}
             </span>
           </button>
-        </nav>
 
-        <!-- Collapsible "更多功能" -->
-        <div class="pt-2 border-t border-border/60">
           <button
             type="button"
-            class="w-full flex items-center justify-between px-2 py-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"
-            @click="moreExpanded = !moreExpanded"
+            class="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors shrink-0"
+            :class="
+              activeTab === 'recharge'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+            "
+            @click="switchTab('recharge')"
           >
-            <span>{{ t('agentWorkspace.nav.more') }}</span>
-            <ChevronDown
-              class="h-3.5 w-3.5 transition-transform duration-200"
-              :class="moreExpanded ? 'rotate-180' : ''"
-            />
+            <span class="inline-flex items-center gap-2.5">
+              <Wallet class="h-4 w-4 shrink-0" />
+              <span>{{ t('agentWorkspace.nav.recharge') }}</span>
+            </span>
           </button>
 
-          <div v-if="moreExpanded" class="mt-1.5 flex lg:flex-col gap-1 overflow-x-auto">
-            <button
-              type="button"
-              class="flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors shrink-0"
-              :class="
-                activeTab === 'recharge'
-                  ? 'bg-secondary text-foreground font-semibold'
-                  : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
-              "
-              @click="switchTab('recharge')"
-            >
-              <Wallet class="h-3.5 w-3.5 shrink-0" />
-              <span>{{ t('agentWorkspace.nav.recharge') }}</span>
-            </button>
-
-            <button
-              type="button"
-              class="flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors shrink-0"
-              :class="
-                activeTab === 'ledger'
-                  ? 'bg-secondary text-foreground font-semibold'
-                  : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
-              "
-              @click="switchTab('ledger')"
-            >
-              <Receipt class="h-3.5 w-3.5 shrink-0" />
+          <button
+            type="button"
+            class="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors shrink-0"
+            :class="
+              activeTab === 'ledger'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+            "
+            @click="switchTab('ledger')"
+          >
+            <span class="inline-flex items-center gap-2.5">
+              <Receipt class="h-4 w-4 shrink-0" />
               <span>{{ t('agentWorkspace.nav.ledger') }}</span>
-            </button>
+            </span>
+          </button>
 
-            <button
-              type="button"
-              class="flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors shrink-0"
-              :class="
-                activeTab === 'api'
-                  ? 'bg-secondary text-foreground font-semibold'
-                  : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground'
-              "
-              @click="switchTab('api')"
-            >
-              <Key class="h-3.5 w-3.5 shrink-0" />
+          <button
+            type="button"
+            class="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors shrink-0"
+            :class="
+              activeTab === 'api'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+            "
+            @click="switchTab('api')"
+          >
+            <span class="inline-flex items-center gap-2.5">
+              <Key class="h-4 w-4 shrink-0" />
               <span>{{ t('agentWorkspace.nav.api') }}</span>
-            </button>
-          </div>
-        </div>
+            </span>
+          </button>
+        </nav>
       </div>
 
       <div class="hidden lg:block p-4 border-t border-border/60">
@@ -488,82 +477,157 @@
             </div>
           </section>
 
-          <!-- TAB 3: 钱包充值 (Clean Top-Up + Recharge History Below, No 4-Tier Clutter) -->
+          <!-- TAB 3: 钱包充值 (Balanced 2-Column Checkout Layout + Recharge History Below) -->
           <section v-else-if="activeTab === 'recharge'" class="space-y-6">
-            <div class="rounded-2xl border bg-card p-5 sm:p-6 space-y-5">
-              <div>
-                <h2 class="text-base font-bold">{{ t('agentWorkspace.recharge.title') }}</h2>
-                <p class="text-xs text-muted-foreground mt-1">
-                  {{ t('agentWorkspace.recharge.nonWithdrawableNotice') }}
-                </p>
-              </div>
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <!-- Left Column: Amount Presets, Integer Input & Payment Channel Cards -->
+              <div class="lg:col-span-7 rounded-2xl border bg-card p-5 sm:p-6 space-y-6 shadow-sm">
+                <div>
+                  <h2 class="text-base font-bold">{{ t('agentWorkspace.recharge.title') }}</h2>
+                  <p class="text-xs text-muted-foreground mt-1">
+                    {{ t('agentWorkspace.recharge.subtitle') }}
+                  </p>
+                </div>
 
-              <div class="space-y-2">
-                <label class="block text-xs font-semibold">{{ t('agentWorkspace.recharge.amountLabel') }}</label>
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    v-for="preset in ['100', '500', '1000', '5000']"
-                    :key="preset"
-                    type="button"
-                    class="rounded-xl border px-4 py-2 font-mono text-xs font-bold transition-colors"
-                    :class="
-                      rechargeForm.amount === preset
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-border bg-secondary/40 hover:bg-secondary'
-                    "
-                    @click="rechargeForm.amount = preset"
-                  >
-                    ¥{{ preset }}
-                  </button>
-                </div>
-                <input
-                  v-model="rechargeForm.amount"
-                  type="number"
-                  step="0.01"
-                  min="1"
-                  :placeholder="t('agentWorkspace.recharge.amountPlaceholder')"
-                  class="w-full sm:max-w-xs rounded-xl border border-border bg-background px-3.5 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                />
-              </div>
+                <div class="space-y-3">
+                  <label class="block text-xs font-semibold text-foreground">{{ t('agentWorkspace.recharge.amountLabel') }}</label>
+                  <div class="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                    <button
+                      v-for="preset in ['100', '500', '1000', '2000', '5000']"
+                      :key="preset"
+                      type="button"
+                      class="rounded-xl border py-2.5 font-mono text-xs font-bold transition-all"
+                      :class="
+                        normalizedRechargeAmount === preset
+                          ? 'border-primary bg-primary text-primary-foreground shadow-sm'
+                          : 'border-border bg-secondary/40 text-foreground hover:bg-secondary'
+                      "
+                      @click="setRechargePreset(preset)"
+                    >
+                      ¥{{ preset }}
+                    </button>
+                  </div>
 
-              <div class="space-y-2">
-                <label class="block text-xs font-semibold">{{ t('agentWorkspace.recharge.channelLabel') }}</label>
-                <div v-if="channelLoading" class="text-xs text-muted-foreground py-2">
-                  {{ t('agentWorkspace.recharge.channelLoading') }}
-                </div>
-                <div v-else-if="channels.length === 0" class="text-xs text-muted-foreground py-2">
-                  {{ t('agentWorkspace.recharge.noChannels') }}
-                </div>
-                <div v-else class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <button
-                    v-for="ch in channels"
-                    :key="ch.id"
-                    type="button"
-                    class="rounded-xl border p-3 text-left text-xs transition-colors flex items-center justify-between"
-                    :class="
-                      rechargeForm.channelId === ch.id
-                        ? 'border-primary bg-primary/5 font-bold'
-                        : 'border-border bg-background hover:bg-secondary/40'
-                    "
-                    @click="rechargeForm.channelId = ch.id"
-                  >
-                    <span>{{ ch.name }}</span>
-                    <span
-                      v-if="rechargeForm.channelId === ch.id"
-                      class="h-2 w-2 rounded-full bg-primary"
+                  <div class="relative">
+                    <span class="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-mono text-lg font-bold text-muted-foreground">
+                      ¥
+                    </span>
+                    <input
+                      :value="rechargeForm.amount"
+                      type="text"
+                      inputmode="numeric"
+                      pattern="[0-9]*"
+                      autocomplete="off"
+                      :placeholder="t('agentWorkspace.recharge.amountPlaceholder')"
+                      class="w-full rounded-xl border bg-background pl-9 pr-14 py-3 font-mono text-lg font-bold tracking-tight focus:outline-none focus:ring-2 focus:ring-ring"
+                      :class="
+                        normalizedRechargeAmount !== '' && !isRechargeAmountValid
+                          ? 'border-destructive/60 focus:ring-destructive/30'
+                          : 'border-border'
+                      "
+                      @input="handleRechargeAmountInput"
                     />
-                  </button>
+                    <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-xs font-mono font-semibold text-muted-foreground">
+                      CNY
+                    </span>
+                  </div>
+                  <p
+                    v-if="normalizedRechargeAmount !== '' && !isRechargeAmountValid"
+                    class="text-xs font-medium text-destructive"
+                  >
+                    {{ t('agentWorkspace.recharge.minAmountHint') }}
+                  </p>
                 </div>
-                <p v-if="selectedChannelFeeDisplay" class="text-[11px] text-muted-foreground font-mono">
-                  {{ t('agentWorkspace.recharge.feeHint', { fee: selectedChannelFeeDisplay }) }}
-                </p>
+
+                <div class="space-y-3">
+                  <label class="block text-xs font-semibold text-foreground">{{ t('agentWorkspace.recharge.channelLabel') }}</label>
+                  <div v-if="channelLoading" class="rounded-xl border border-dashed bg-secondary/30 py-6 text-center text-xs text-muted-foreground">
+                    {{ t('agentWorkspace.recharge.channelLoading') }}
+                  </div>
+                  <div v-else-if="channels.length === 0" class="rounded-xl border border-dashed bg-secondary/30 py-6 text-center text-xs text-muted-foreground">
+                    {{ t('agentWorkspace.recharge.noChannels') }}
+                  </div>
+                  <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      v-for="ch in channels"
+                      :key="ch.id"
+                      type="button"
+                      class="rounded-xl border p-3.5 text-left transition-all flex items-center justify-between gap-3"
+                      :class="
+                        rechargeForm.channelId === Number(ch.id)
+                          ? 'border-primary bg-primary/5 ring-1 ring-primary/30 shadow-sm'
+                          : 'border-border bg-background hover:bg-secondary/40'
+                      "
+                      @click="rechargeForm.channelId = Number(ch.id)"
+                    >
+                      <div class="min-w-0 space-y-0.5">
+                        <div class="text-xs font-bold text-foreground truncate">{{ ch.name }}</div>
+                        <div class="text-[11px] text-muted-foreground truncate">
+                          {{
+                            String(ch.provider_type || '').toLowerCase() === 'epusdt' || String(ch.name || '').toUpperCase().includes('USDT')
+                              ? t('agentWorkspace.recharge.channelTagUsdt')
+                              : t('agentWorkspace.recharge.channelTagFiat')
+                          }}
+                        </div>
+                      </div>
+                      <span
+                        class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors"
+                        :class="
+                          rechargeForm.channelId === Number(ch.id)
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-muted-foreground/40 bg-transparent'
+                        "
+                      >
+                        <Check v-if="rechargeForm.channelId === Number(ch.id)" class="h-2.5 w-2.5" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              <div>
+              <!-- Right Column: Real-Time Settlement Summary Card -->
+              <div class="lg:col-span-5 rounded-2xl border bg-card p-5 sm:p-6 space-y-5 shadow-sm">
+                <div class="flex items-center justify-between border-b border-border/60 pb-3.5">
+                  <h3 class="text-sm font-bold text-foreground">{{ t('agentWorkspace.recharge.summaryTitle') }}</h3>
+                  <span class="rounded-full bg-secondary px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                    CNY
+                  </span>
+                </div>
+
+                <div class="space-y-3 text-xs">
+                  <div class="flex items-center justify-between">
+                    <span class="text-muted-foreground">{{ t('agentWorkspace.recharge.summaryCurrentBalance') }}</span>
+                    <span class="font-mono font-semibold text-foreground">¥{{ overview?.wallet_balance ?? '0.00' }}</span>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-muted-foreground">{{ t('agentWorkspace.recharge.summaryPrincipal') }}</span>
+                    <span class="font-mono font-bold text-foreground">¥{{ rechargePrincipalDisplay }}</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-muted-foreground shrink-0">{{ t('agentWorkspace.recharge.summaryChannel') }}</span>
+                    <span class="font-semibold text-foreground truncate">
+                      {{ selectedRechargeChannel?.name || t('agentWorkspace.recharge.summaryChannelUnselected') }}
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <span class="text-muted-foreground">{{ t('agentWorkspace.recharge.summaryFee') }}</span>
+                    <span class="font-mono" :class="selectedChannelFeeCents > 0 ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-muted-foreground'">
+                      {{ selectedChannelFeeDisplay || t('agentWorkspace.recharge.summaryFeeFree') }}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="rounded-xl bg-secondary/50 p-4 flex items-baseline justify-between gap-2">
+                  <span class="text-xs font-semibold text-muted-foreground">{{ t('agentWorkspace.recharge.summaryPayable') }}</span>
+                  <span class="font-mono text-2xl font-extrabold tracking-tight text-foreground">
+                    ¥{{ rechargePayableDisplay }}
+                  </span>
+                </div>
+
                 <Button
                   type="button"
-                  class="font-bold"
-                  :disabled="recharging || !rechargeForm.amount || rechargeForm.channelId <= 0"
+                  class="h-11 w-full font-bold text-sm"
+                  :disabled="recharging || !isRechargeAmountValid || rechargeForm.channelId <= 0"
                   @click="submitRecharge"
                 >
                   {{
@@ -572,6 +636,10 @@
                       : t('agentWorkspace.recharge.submitBtn')
                   }}
                 </Button>
+
+                <p class="text-[11px] leading-relaxed text-muted-foreground">
+                  {{ t('agentWorkspace.recharge.nonWithdrawableNotice') }}
+                </p>
               </div>
             </div>
 
@@ -697,8 +765,12 @@
             </div>
           </section>
 
-          <!-- TAB 5: API 接入 (Reuses ApiPanel without workspace jump banner) -->
-          <section v-else-if="activeTab === 'api'">
+          <!-- TAB 5: API 接入 (Reuses ApiPanel with real-time sync notice) -->
+          <section v-else-if="activeTab === 'api'" class="space-y-4">
+            <div class="rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-xs text-foreground flex items-center gap-2.5">
+              <Info class="h-4 w-4 text-primary shrink-0" />
+              <span>{{ t('agentWorkspace.apiSyncNotice') }}</span>
+            </div>
             <ApiPanel :embedded-in-agent="true" />
           </section>
         </template>
@@ -847,7 +919,7 @@
               {{ t('agentWorkspace.batches.exportPureTxtBtn') }}
             </Button>
             <Button
-              v-if="overview?.status_lookup_enabled !== false && activeBatchCodes.length > 0 && activeBatchCodes.length <= 40"
+              v-if="overview?.status_lookup_enabled !== false && activeBatchCodes.length > 0 && activeBatchCodes.length <= 200"
               size="sm"
               variant="outline"
               class="text-xs ml-auto"
@@ -1029,9 +1101,10 @@ import { useI18n } from 'vue-i18n'
 import {
   ArrowLeft,
   Bell,
-  ChevronDown,
+  Check,
   Copy,
   Download,
+  Info,
   Key,
   Layers,
   Lock,
@@ -1072,7 +1145,6 @@ const router = useRouter()
 const appStore = useAppStore()
 
 const activeTab = ref<WorkspaceTab>('catalog')
-const moreExpanded = ref(false)
 const bannerMessage = ref('')
 const bannerTone = ref<'success' | 'error'>('success')
 
@@ -1487,6 +1559,11 @@ const formatCdkStatusLabel = (item: AgentWorkspaceCDKStatusItem) => {
 }
 
 // ==================== 4. Wallet Top-Up & Ledger ====================
+const sanitizeIntegerAmount = (raw: unknown): string => {
+  const digits = String(raw ?? '').replace(/[^\d]/g, '')
+  return digits.replace(/^0+/, '')
+}
+
 const rechargeForm = reactive({
   amount: '500',
   channelId: 0,
@@ -1495,10 +1572,33 @@ const channels = ref<any[]>([])
 const channelLoading = ref(false)
 const recharging = ref(false)
 
+const normalizedRechargeAmount = computed(() => sanitizeIntegerAmount(rechargeForm.amount))
+const rechargeAmountInt = computed(() => {
+  const s = normalizedRechargeAmount.value
+  if (!s) return 0
+  const n = Number(s)
+  return Number.isSafeInteger(n) && n > 0 ? n : 0
+})
+const isRechargeAmountValid = computed(() => rechargeAmountInt.value >= 100)
+
+const setRechargePreset = (preset: string) => {
+  rechargeForm.amount = sanitizeIntegerAmount(preset)
+}
+
+const handleRechargeAmountInput = (event: Event) => {
+  const input = event.target as HTMLInputElement | null
+  const cleaned = sanitizeIntegerAmount(input?.value ?? '')
+  rechargeForm.amount = cleaned
+  if (input && input.value !== cleaned) {
+    input.value = cleaned
+  }
+}
+
 const EPAY_ALLOWED_CHANNEL_TYPES = new Set(['wechat', 'wxpay', 'alipay', 'qqpay'])
 
-const loadChannelsForAmount = async (amount: string) => {
-  const cents = amountToCents(amount.trim())
+const loadChannelsForAmount = async (rawAmount: unknown) => {
+  const amount = sanitizeIntegerAmount(rawAmount)
+  const cents = amountToCents(amount)
   if (!cents || cents <= 0) {
     channels.value = []
     rechargeForm.channelId = 0
@@ -1506,7 +1606,7 @@ const loadChannelsForAmount = async (amount: string) => {
   }
   channelLoading.value = true
   try {
-    const res = await walletAPI.getPaymentChannels(amount.trim())
+    const res = await walletAPI.getPaymentChannels(amount)
     const rawList = Array.isArray(res.data?.data) ? res.data.data : []
     const allowedIds = Array.isArray(appStore.config?.wallet_recharge_channel_ids) &&
       appStore.config.wallet_recharge_channel_ids.length > 0
@@ -1532,22 +1632,46 @@ const loadChannelsForAmount = async (amount: string) => {
   }
 }
 
-const selectedChannelFeeDisplay = computed(() => {
-  const ch = channels.value.find((c: any) => Number(c.id) === rechargeForm.channelId)
-  if (!ch) return ''
-  const cents = amountToCents(rechargeForm.amount.trim())
-  if (!cents || cents <= 0) return ''
+const selectedRechargeChannel = computed(() =>
+  channels.value.find((c: any) => Number(c.id) === rechargeForm.channelId) || null,
+)
+
+const selectedChannelFeeCents = computed(() => {
+  const ch = selectedRechargeChannel.value
+  if (!ch || ch.fee_policy !== 'customer_surcharge') return 0
+  const cents = amountToCents(normalizedRechargeAmount.value)
+  if (!cents || cents <= 0) return 0
   const rate = rateToBasisPoints(ch.fee_rate) || 0
   const fixedCents = amountToCents(ch.fixed_fee) || 0
   const feeCents = (calculateFeeCents(cents, rate) || 0) + fixedCents
-  if (feeCents <= 0) return ''
-  return `¥${centsToAmount(feeCents)}`
+  return feeCents > 0 ? feeCents : 0
+})
+
+const selectedChannelFeeDisplay = computed(() => {
+  if (selectedChannelFeeCents.value <= 0) return ''
+  return `¥${centsToAmount(selectedChannelFeeCents.value)}`
+})
+
+const rechargePrincipalDisplay = computed(() => {
+  const cents = amountToCents(normalizedRechargeAmount.value)
+  if (!cents || cents <= 0) return '0.00'
+  return centsToAmount(cents)
+})
+
+const rechargePayableDisplay = computed(() => {
+  const cents = amountToCents(normalizedRechargeAmount.value)
+  if (!cents || cents <= 0) return '0.00'
+  return centsToAmount(cents + selectedChannelFeeCents.value)
 })
 
 const submitRecharge = async () => {
-  const amount = rechargeForm.amount.trim()
+  const amount = normalizedRechargeAmount.value
+  if (!isRechargeAmountValid.value) {
+    showBanner(t('agentWorkspace.recharge.minAmountHint'), 'error')
+    return
+  }
   const cents = amountToCents(amount)
-  if (!cents || cents <= 0 || rechargeForm.channelId <= 0) return
+  if (!cents || cents < 10000 || rechargeForm.channelId <= 0) return
   recharging.value = true
   try {
     const res = await walletAPI.recharge({
@@ -1606,9 +1730,6 @@ const loadTransactions = async (page = 1) => {
 
 const switchTab = (tab: WorkspaceTab) => {
   activeTab.value = tab
-  if (tab === 'recharge' || tab === 'ledger' || tab === 'api') {
-    moreExpanded.value = true
-  }
   if (tab === 'batches') {
     void loadBatches(1)
   } else if (tab === 'recharge') {

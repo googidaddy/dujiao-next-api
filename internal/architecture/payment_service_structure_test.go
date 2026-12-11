@@ -41,7 +41,7 @@ func TestPaymentServiceImplementationIsSplitByResponsibility(t *testing.T) {
 			"computeProductChannelIntersection",
 			"validateProductPaymentChannel", "validateWalletRechargeChannel",
 			"GetAllowedChannelsForProducts", "GetWalletRechargeChannels", "GetAllowedChannelIDsForOrder",
-			"GetAvailableChannels", "matchesChannelAmount", "matchesChannelRole", "isEpusdtProvider",
+			"GetAvailableChannels", "matchesChannelAmount", "matchesChannelRole", "isEpusdtProvider", "isFixedEpusdtChannel",
 			"matchesChannelMemberLevel", "matchesChannelPaymentType",
 			"validateOrderChannelEligibility", "validateWalletChannelEligibility",
 			"FilterOrderEligibleChannels", "FilterWalletEligibleChannels",

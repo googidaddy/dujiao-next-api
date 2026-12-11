@@ -292,6 +292,142 @@ func (s *PaymentService) HandlePaymentEffect(ctx context.Context, effect payment
 	if effect.AutomationRevision != 0 && effect.AutomationRevision != revision {
 		return false, paymentdomain.ErrAutomationFrozen
 	}
+	if rechargeID, isRecharge := paymentdomain.WalletRechargeIDFromObligation(effect.OrderID); isRecharge {
+		if s.walletRepo == nil {
+			return false, ErrPaymentInvalid
+		}
+		recharge, rErr := s.walletRepo.GetRechargeOrderByID(rechargeID)
+		if rErr != nil {
+			return false, rErr
+		}
+		if recharge == nil || recharge.ID != rechargeID || recharge.PaymentID != effect.PaymentID || recharge.UserID == 0 || recharge.PaidAt == nil {
+			return false, ErrPaymentInvalid
+		}
+		payment, pErr := s.paymentRepo.GetByID(effect.PaymentID)
+		if pErr != nil {
+			return false, pErr
+		}
+		if payment == nil || payment.OrderID != 0 || !payment.RequiresChainVerification || payment.Status != constants.PaymentStatusSuccess {
+			return false, ErrPaymentInvalid
+		}
+		if !recharge.RefundedAmount.Decimal.IsZero() || recharge.Status == constants.WalletRechargeStatusRefunded || recharge.Status == constants.WalletRechargeStatusPartiallyRefunded {
+			return false, paymentcontract.ErrEffectPermanent
+		}
+		admitRecharge := func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			store, ok := s.paymentRepo.(interface {
+				AdmitPaymentEffect(context.Context, paymentdomain.PaymentEffect) error
+			})
+			if !ok {
+				return ErrPaymentInvalid
+			}
+			return store.AdmitPaymentEffect(ctx, effect)
+		}
+		switch effect.Kind {
+		case "recharge_member_level":
+			if s.memberLevelSvc == nil {
+				return true, nil
+			}
+			checker, ok := s.memberLevelSvc.(interface {
+				PrepareUpgrade(uint) (func(memberlevelcontract.UserRepository) error, error)
+			})
+			if !ok {
+				return false, ErrPaymentInvalid
+			}
+			apply, err := checker.PrepareUpgrade(recharge.UserID)
+			if err != nil {
+				return false, err
+			}
+			err = s.paymentRepo.WithinTransaction(func(base paymentcontract.Transaction) error {
+				tx, ok := base.(paymentcontract.SettlementTransaction)
+				if !ok {
+					return ErrPaymentInvalid
+				}
+				if err := tx.LockAutomation(revision); err != nil {
+					return err
+				}
+				p, err := tx.Payments().GetByIDForUpdate(payment.ID)
+				if err != nil {
+					return err
+				}
+				if p == nil || p.OrderID != 0 || !p.RequiresChainVerification || p.Status != constants.PaymentStatusSuccess {
+					return ErrPaymentInvalid
+				}
+				lockedRecharge, err := tx.Wallets().Wallets().GetRechargeOrderByPaymentIDForUpdate(p.ID)
+				if err != nil {
+					return err
+				}
+				if lockedRecharge == nil || lockedRecharge.ID != recharge.ID || lockedRecharge.UserID != recharge.UserID || lockedRecharge.PaidAt == nil {
+					return ErrPaymentInvalid
+				}
+				a, err := tx.Allocation(p.ID)
+				if err != nil {
+					return err
+				}
+				if a == nil || a.OrderID != effect.OrderID || a.Snapshot != paymentdomain.RechargeSettlementSnapshot(*p, *lockedRecharge) {
+					return ErrPaymentInvalid
+				}
+				claimed, err := tx.CompletePaymentEffect(effect)
+				if err != nil {
+					return err
+				}
+				if !claimed {
+					return ErrPaymentInvalid
+				}
+				if !lockedRecharge.RefundedAmount.Decimal.IsZero() || lockedRecharge.Status == constants.WalletRechargeStatusRefunded || lockedRecharge.Status == constants.WalletRechargeStatusPartiallyRefunded {
+					return nil
+				}
+				return apply(tx.MemberLevelUsers())
+			})
+			return true, err
+		case "recharge_notification":
+			if s.notificationSvc == nil {
+				return true, nil
+			}
+			payload := s.buildWalletRechargeNotificationPayload(recharge, payment)
+			sender, ok := s.notificationSvc.(interface {
+				DispatchRecipients(context.Context, notificationcontract.EnqueueInput, notificationcontract.DeliverBatch) error
+			})
+			if !ok {
+				return false, ErrQueueUnavailable
+			}
+			store, ok := s.paymentRepo.(settlement.RecipientStore)
+			if !ok {
+				return false, ErrPaymentInvalid
+			}
+			return true, sender.DispatchRecipients(ctx, notificationcontract.EnqueueInput{
+				EventType: constants.NotificationEventWalletRechargeSuccess,
+				BizType:   constants.NotificationBizTypeWalletRecharge,
+				BizID:     recharge.ID,
+				Data:      payload,
+			}, settlement.RecipientBatch(store, effect))
+		case "recharge_bot":
+			if s.userOAuthIdentityRepo == nil {
+				return true, nil
+			}
+			identity, err := s.userOAuthIdentityRepo.GetByUserProvider(recharge.UserID, constants.UserOAuthProviderTelegram)
+			if err != nil {
+				return false, err
+			}
+			if identity == nil || strings.TrimSpace(identity.ProviderUserID) == "" {
+				return true, nil
+			}
+			if s.effectDelivery == nil {
+				return false, ErrQueueUnavailable
+			}
+			return true, s.effectDelivery.SendPaymentBot(ctx, paymentcontract.BotNotification{
+				EventType:      paymentcontract.BotNotificationWalletRechargeSucceeded,
+				TelegramUserID: strings.TrimSpace(identity.ProviderUserID),
+				RechargeNo:     strings.TrimSpace(recharge.RechargeNo),
+				Amount:         recharge.Amount.String(),
+				Currency:       strings.ToUpper(strings.TrimSpace(recharge.Currency)),
+			}, admitRecharge)
+		default:
+			return false, ErrPaymentInvalid
+		}
+	}
 	order, err := s.orderRepo.GetByID(effect.OrderID)
 	if err != nil {
 		return false, err

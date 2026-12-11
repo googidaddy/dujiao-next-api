@@ -13,7 +13,14 @@ func (c *Consumer) SendPaymentStatusEmail(ctx context.Context, orderID uint, sta
 }
 
 func (c *Consumer) SendPaymentBot(ctx context.Context, input pc.BotNotification, admit func(context.Context) error) error {
-	return c.sendBotNotify(ctx, queue.BotNotifyPayload{EventType: input.EventType, OrderID: input.OrderID, TelegramUserID: input.TelegramUserID}, admit)
+	return c.sendBotNotify(ctx, queue.BotNotifyPayload{
+		EventType:      input.EventType,
+		OrderID:        input.OrderID,
+		TelegramUserID: input.TelegramUserID,
+		RechargeNo:     input.RechargeNo,
+		Amount:         input.Amount,
+		Currency:       input.Currency,
+	}, admit)
 }
 
 // Already queued legacy tasks cannot bypass the fixed-payment SQL owner. A nil

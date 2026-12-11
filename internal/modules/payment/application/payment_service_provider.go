@@ -265,20 +265,52 @@ func (s *PaymentService) prepareGatewayPaymentIntent(preparer paymentcontract.Ga
 		if err != nil {
 			return err
 		}
+		if revision == 0 && payment.RequiresChainVerification {
+			reader, ok := tx.Payments().(interface {
+				OpenAutomationRevision(context.Context) (uint64, error)
+			})
+			control, supported := tx.(interface{ LockAutomation(uint64) error })
+			if !ok || !supported {
+				return paymentdomain.ErrAutomationFrozen
+			}
+			revision, err = reader.OpenAutomationRevision(context.Background())
+			if err != nil {
+				return err
+			}
+			if err := control.LockAutomation(revision); err != nil {
+				return err
+			}
+		}
 		input.AutomationRevision = revision
 		return s.prepareGatewayPaymentIntentTx(tx, preparer, channel, payment, input)
 	})
 }
 
 func (s *PaymentService) prepareGatewayPaymentIntentTx(tx paymentcontract.Transaction, preparer paymentcontract.GatewayIntentPreparer, channel *paymentdomain.PaymentChannel, payment *paymentdomain.Payment, input *paymentcontract.GatewayCreateInput) error {
-	// Lock in the same order as create/cancel to avoid reversing lock order.
-	order, err := tx.Orders().GetByIDForUpdateWithChildren(payment.OrderID)
-	if err != nil || order == nil || order.UserID == 0 || order.Status != constants.OrderStatusPendingPayment || (order.ExpiresAt != nil && !order.ExpiresAt.After(time.Now())) {
-		return ErrPaymentInvalid
+	var order *orderdomain.Order
+	if payment.OrderID != 0 {
+		// Lock in the same order as create/cancel to avoid reversing lock order.
+		var err error
+		order, err = tx.Orders().GetByIDForUpdateWithChildren(payment.OrderID)
+		if err != nil || order == nil || order.UserID == 0 || order.Status != constants.OrderStatusPendingPayment || (order.ExpiresAt != nil && !order.ExpiresAt.After(time.Now())) {
+			return ErrPaymentInvalid
+		}
 	}
 	locked, err := tx.Payments().GetByIDForUpdate(payment.ID)
 	if err != nil || locked == nil {
 		return ErrPaymentUpdateFailed
+	}
+	var basis string
+	if payment.OrderID == 0 {
+		recharge, rErr := tx.Wallets().Wallets().GetRechargeOrderByPaymentIDForUpdate(payment.ID)
+		if rErr != nil || recharge == nil || recharge.PaymentID != payment.ID || paymentdomain.ValidateFixedRecharge(recharge) != nil {
+			return ErrPaymentInvalid
+		}
+		obligationID := paymentdomain.WalletRechargeObligationID(recharge.ID)
+		if obligationID == 0 || input.OrderID != obligationID {
+			return ErrPaymentInvalid
+		}
+		basis = paymentdomain.RechargeBasis(*locked, *recharge)
 	}
 	if (locked.Status != constants.PaymentStatusInitiated && locked.Status != constants.PaymentStatusPending) || locked.SupersededAt != nil ||
 		(locked.RequiresChainVerification && len(locked.PaymentIntent) == 0) ||
@@ -296,23 +328,26 @@ func (s *PaymentService) prepareGatewayPaymentIntentTx(tx paymentcontract.Transa
 		}
 		return nil
 	}
-	// The caller took this fence BEFORE order locks; never invert that order.
+	// The caller took this fence BEFORE order/payment locks; never invert that order.
 	if input.AutomationRevision == 0 {
 		return paymentdomain.ErrAutomationFrozen
 	}
-	if err := validateFixedPaymentItems(order); err != nil {
-		return err
+	if payment.OrderID != 0 {
+		if err := validateFixedPaymentItems(order); err != nil {
+			return err
+		}
+		basis = paymentdomain.OrderBasis(*locked, *order)
 	}
 	deadline, err := preparer.PaymentIntentDeadline(intent)
 	if err != nil || !deadline.After(time.Now()) {
 		return ErrPaymentInvalid
 	}
 	if locked.RequiresChainVerification {
-		if locked.SettlementBasis == "" || locked.SettlementBasis != paymentdomain.OrderBasis(*locked, *order) {
+		if locked.SettlementBasis == "" || locked.SettlementBasis != basis {
 			return ErrPaymentInvalid
 		}
 	} else {
-		locked.SettlementBasis = paymentdomain.OrderBasis(*locked, *order)
+		locked.SettlementBasis = basis
 	}
 	receiver, ok := preparer.(paymentcontract.GatewayCandidateReceiver)
 	subscriptions, supported := tx.Payments().(paymentcontract.CandidateSubscriptionStore)
@@ -389,6 +424,34 @@ func (s *PaymentService) RecoverFixedPaymentIntents(ctx context.Context) error {
 		}
 		// Disabling sales does not abandon an already authorized request. The
 		// adapter still requires the original endpoint/PID and fixed mode.
+		if row.OrderID == 0 {
+			if s.walletRepo == nil {
+				failures = append(failures, ErrPaymentUpdateFailed)
+				continue
+			}
+			recharge, rErr := s.walletRepo.GetRechargeOrderByPaymentID(row.ID)
+			if rErr != nil || recharge == nil || recharge.UserID == 0 {
+				failures = append(failures, ErrPaymentInvalid)
+				continue
+			}
+			if recharge.Status != constants.WalletRechargeStatusPending || (row.ExpiredAt != nil && !row.ExpiredAt.After(now)) {
+				continue
+			}
+			virtualOrder := &orderdomain.Order{
+				ID:        paymentdomain.WalletRechargeObligationID(recharge.ID),
+				OrderNo:   recharge.RechargeNo,
+				UserID:    recharge.UserID,
+				ExpiresAt: row.ExpiredAt,
+			}
+			if err := s.applyProviderPayment(CreatePaymentInput{
+				Context:          ctx,
+				ReturnBizType:    "recharge",
+				ReturnBusinessNo: recharge.RechargeNo,
+			}, virtualOrder, channel, &row); err != nil {
+				failures = append(failures, err)
+			}
+			continue
+		}
 		order, err := s.orderRepo.GetByID(row.OrderID)
 		if err != nil || order == nil {
 			failures = append(failures, ErrPaymentInvalid)
@@ -423,9 +486,13 @@ func (s *PaymentService) persistGatewayPaymentIntent(payment *paymentdomain.Paym
 		if err := control.LockAutomation(payment.AutomationRevision); err != nil {
 			return err
 		}
-		order, err := tx.Orders().GetByIDForUpdateWithChildren(payment.OrderID)
-		if err != nil || order == nil || order.Status != constants.OrderStatusPendingPayment || (order.ExpiresAt != nil && !order.ExpiresAt.After(time.Now())) {
-			return ErrPaymentInvalid
+		var order *orderdomain.Order
+		if payment.OrderID != 0 {
+			var oErr error
+			order, oErr = tx.Orders().GetByIDForUpdateWithChildren(payment.OrderID)
+			if oErr != nil || order == nil || order.Status != constants.OrderStatusPendingPayment || (order.ExpiresAt != nil && !order.ExpiresAt.After(time.Now())) {
+				return ErrPaymentInvalid
+			}
 		}
 		locked, err := tx.Payments().GetByIDForUpdate(payment.ID)
 		if err != nil || locked == nil {
@@ -437,6 +504,59 @@ func (s *PaymentService) persistGatewayPaymentIntent(payment *paymentdomain.Paym
 		current, err := json.Marshal(locked.PaymentIntent)
 		if err != nil || (!bytes.Equal(current, expected) && !bytes.Equal(current, result)) {
 			return ErrPaymentInvalid
+		}
+		var obligationID uint
+		var basis string
+		if payment.OrderID == 0 {
+			recharge, rErr := tx.Wallets().Wallets().GetRechargeOrderByPaymentIDForUpdate(payment.ID)
+			if rErr != nil || recharge == nil || recharge.PaymentID != payment.ID || paymentdomain.ValidateFixedRecharge(recharge) != nil {
+				return ErrPaymentInvalid
+			}
+			obligationID = paymentdomain.WalletRechargeObligationID(recharge.ID)
+			if obligationID == 0 {
+				return ErrPaymentInvalid
+			}
+			basis = paymentdomain.RechargeBasis(*locked, *recharge)
+			if locked.SettlementBasis == "" || locked.SettlementBasis != basis {
+				return ErrPaymentInvalid
+			}
+			locked.PaymentIntent = bound
+			locked.ProviderRef = payment.ProviderRef
+			locked.ProviderPayload = payment.ProviderPayload
+			locked.Status = constants.PaymentStatusPending
+			locked.ExpiredAt = payment.ExpiredAt
+			locked.UpdatedAt = time.Now()
+			locked.IntentRetryAt = nil
+			locked.PayURL, locked.QRCode = "", ""
+			provider, ok := s.paymentProviderRegistry.Lookup(locked.ProviderType, locked.ChannelType)
+			if !ok {
+				return ErrPaymentInvalid
+			}
+			reader, ok := provider.(paymentcontract.GatewayChainIntentReader)
+			if !ok {
+				return ErrPaymentInvalid
+			}
+			expectation, err := reader.ReadChainExpectation(*locked)
+			if err != nil {
+				return ErrPaymentInvalid
+			}
+			allocations, ok := tx.Payments().(paymentcontract.AllocationStore)
+			if !ok {
+				return ErrPaymentUpdateFailed
+			}
+			if err := allocations.ReserveAllocation(paymentdomain.Allocation{
+				SlotKey: expectation.SlotKey(), PaymentID: locked.ID, OrderID: obligationID,
+				Network: expectation.Network, Contract: expectation.Contract, Recipient: expectation.Recipient, RawAmount: expectation.RawAmount,
+				Snapshot: paymentdomain.RechargeSettlementSnapshot(*locked, *recharge), CreatedAt: time.Now(),
+			}); err != nil {
+				return err
+			}
+			if err := tx.Payments().Update(locked); err != nil {
+				return ErrPaymentUpdateFailed
+			}
+			locked.AutomationRevision = payment.AutomationRevision
+			*payment = *locked
+			return nil
 		}
 		if locked.SettlementBasis == "" || locked.SettlementBasis != paymentdomain.OrderBasis(*locked, *order) {
 			return ErrPaymentInvalid
@@ -597,7 +717,22 @@ func (s *PaymentService) ValidateChannel(channel *paymentdomain.PaymentChannel) 
 	}
 	if isEpusdtProvider(providerType) {
 		channel.PaymentRoles = []string{constants.PaymentRoleMember}
-		channel.PaymentTypes = []string{constants.PaymentTypeOrder}
+		if isFixedEpusdtChannel(*channel) {
+			allowed := make([]string, 0, 2)
+			seen := map[string]bool{}
+			for _, item := range channel.PaymentTypes {
+				if (item == constants.PaymentTypeOrder || item == constants.PaymentTypeWallet) && !seen[item] {
+					seen[item] = true
+					allowed = append(allowed, item)
+				}
+			}
+			if len(allowed) == 0 {
+				allowed = []string{constants.PaymentTypeOrder}
+			}
+			channel.PaymentTypes = allowed
+		} else {
+			channel.PaymentTypes = []string{constants.PaymentTypeOrder}
+		}
 	}
 	return nil
 }
@@ -678,13 +813,15 @@ func (s *PaymentService) lockPaymentCreation(tx paymentcontract.Transaction, cha
 			}
 		}
 	}
-	prior, err := tx.Payments().ListByOrderID(orderID)
-	if err != nil {
-		return 0, err
-	}
-	for _, p := range prior {
-		if p.RequiresChainVerification && p.SupersededAt == nil && (p.Status == constants.PaymentStatusInitiated || p.Status == constants.PaymentStatusPending) && (p.ExpiredAt == nil || p.ExpiredAt.After(time.Now())) {
-			needed = true
+	if orderID != 0 {
+		prior, err := tx.Payments().ListByOrderID(orderID)
+		if err != nil {
+			return 0, err
+		}
+		for _, p := range prior {
+			if p.RequiresChainVerification && p.SupersededAt == nil && (p.Status == constants.PaymentStatusInitiated || p.Status == constants.PaymentStatusPending) && (p.ExpiredAt == nil || p.ExpiredAt.After(time.Now())) {
+				needed = true
+			}
 		}
 	}
 	if !needed {

@@ -5,6 +5,7 @@ import QRCode from 'qrcode'
 import { walletAPI } from '../api/wallet'
 import { useTelegramMiniAppStore } from '../stores/telegramMiniApp'
 import { copyText } from '../utils/clipboard'
+import { isFixedPayment as isFixedPaymentResult } from '../utils/fixedCashier'
 import { isCustomerSurchargePayment, resolvePaymentLinkNavigationTarget, resolvePaymentPresentationMode, shouldAutoOpenPaymentLink } from '../utils/paymentResumePolicy'
 import type { BadgeTone } from '../utils/status'
 
@@ -33,13 +34,19 @@ export function useRechargeOrderDetail() {
     return status === 'pending' || status === 'initiated'
   })
 
-  const payLink = computed(() => String(payment.value?.pay_url || '').trim())
+  const isFixedPayment = computed(() => isFixedPaymentResult(payment.value))
+  const fixedPaymentID = computed(() => {
+    const id = Number(payment.value?.id || payment.value?.payment_id || 0)
+    return Number.isFinite(id) && id > 0 ? id : 0
+  })
+
+  const payLink = computed(() => isFixedPayment.value ? '' : String(payment.value?.pay_url || '').trim())
   const interactionMode = computed(() => String(payment.value?.interaction_mode || '').trim().toLowerCase())
   const paymentPresentationMode = computed(() => resolvePaymentPresentationMode(interactionMode.value))
   const isTelegramMiniApp = computed(() => telegramMiniAppStore.isMiniApp && telegramMiniAppStore.isReady)
   const showTelegramPayHint = computed(() => isTelegramMiniApp.value && Boolean(payLink.value))
 
-  const qrCodeContent = computed(() => String(payment.value?.qr_code || '').trim())
+  const qrCodeContent = computed(() => isFixedPayment.value ? '' : String(payment.value?.qr_code || '').trim())
   const qrFallbackContent = computed(() => {
     if (paymentPresentationMode.value === 'redirect') return ''
     if (qrCodeContent.value) return ''
@@ -135,17 +142,21 @@ export function useRechargeOrderDetail() {
 
   const syncPayload = (payload: any) => {
     recharge.value = payload?.recharge || recharge.value
-    const paymentData = payload?.payment || (payload?.payment_id != null ? {
-      id: payload.payment_id,
-      provider_type: payload.provider_type,
-      channel_type: payload.channel_type,
-      interaction_mode: payload.interaction_mode,
-      pay_url: payload.pay_url,
-      qr_code: payload.qr_code,
-      expires_at: payload.expires_at,
-      status: payload.status,
-      fee_policy: payload.fee_policy,
-    } : undefined)
+    const fixedFlag = Boolean(payload?.fixed_payment || payload?.payment?.fixed_payment)
+    const paymentData = payload?.payment
+      ? { ...payload.payment, fixed_payment: fixedFlag }
+      : (payload?.payment_id != null ? {
+        id: payload.payment_id,
+        fixed_payment: fixedFlag,
+        provider_type: payload.provider_type,
+        channel_type: payload.channel_type,
+        interaction_mode: payload.interaction_mode,
+        pay_url: payload.pay_url,
+        qr_code: payload.qr_code,
+        expires_at: payload.expires_at,
+        status: payload.status,
+        fee_policy: payload.fee_policy,
+      } : undefined)
     if (paymentData) {
       payment.value = paymentData
     }
@@ -289,7 +300,7 @@ export function useRechargeOrderDetail() {
     if (isPending.value) {
       startPolling()
       // 自动跳转类支付使用当前标签页，避免异步加载后被浏览器拦截为弹窗。
-      if (shouldAutoOpenPaymentLink(payment.value)) {
+      if (!isFixedPayment.value && shouldAutoOpenPaymentLink(payment.value)) {
         openPayLinkInCompatibleWindow(true)
       }
     }
@@ -308,6 +319,8 @@ export function useRechargeOrderDetail() {
     checkingPayment,
     recharge,
     payment,
+    isFixedPayment,
+    fixedPaymentID,
     walletAddressCopied,
     qrImageUrl,
     isPending,

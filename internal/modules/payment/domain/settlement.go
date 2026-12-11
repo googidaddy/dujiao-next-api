@@ -9,8 +9,35 @@ import (
 	"time"
 
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	walletdomain "github.com/dujiao-next/internal/modules/wallet/domain"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 )
+
+// WalletRechargeObligationBit separates wallet recharge obligation IDs from
+// product order IDs inside shared unique consumption/allocation/effect tables.
+// Using bit 48 (~2.81e14) keeps every obligation ID strictly below IEEE-754
+// float64's 53-bit exact-integer ceiling (2^53-1), preventing precision loss
+// when PaymentIntent round-trips through jsonmap.JSON (map[string]interface{}).
+const WalletRechargeObligationBit uint = 1 << 48
+
+func WalletRechargeObligationID(rechargeID uint) uint {
+	if rechargeID == 0 || rechargeID >= WalletRechargeObligationBit {
+		return 0
+	}
+	return WalletRechargeObligationBit | rechargeID
+}
+
+func IsWalletRechargeObligationID(obligationID uint) bool {
+	return obligationID > WalletRechargeObligationBit && (obligationID&WalletRechargeObligationBit) != 0
+}
+
+func WalletRechargeIDFromObligation(obligationID uint) (uint, bool) {
+	if !IsWalletRechargeObligationID(obligationID) {
+		return 0, false
+	}
+	id := obligationID &^ WalletRechargeObligationBit
+	return id, id != 0
+}
 
 var ErrAutomationFrozen = errors.New("payment automation frozen or generation changed")
 
@@ -121,6 +148,22 @@ func OrderBasis(p Payment, o orderdomain.Order) string {
 
 func SettlementSnapshot(p Payment, o orderdomain.Order) string {
 	return digest([]interface{}{OrderBasis(p, o), p.SettlementBasis, p.PaymentIntent, p.GatewayOrderNo, p.ProviderRef})
+}
+
+// RechargeBasis freezes the merchant's wallet recharge economic obligation
+// before sending any create request to the gateway.
+func RechargeBasis(p Payment, r walletdomain.RechargeOrder) string {
+	return digest([]interface{}{
+		"wallet_recharge_v1",
+		p.ID, p.OrderID, p.ChannelID, p.ProviderType, p.ChannelType,
+		p.Amount.String(), p.Currency, p.FeePolicy, p.FeeAmount.String(), p.FeeRate.String(), p.FixedFee.String(),
+		r.ID, r.RechargeNo, r.UserID, r.PaymentID, r.ChannelID, r.Currency,
+		r.Amount.String(), r.PayableAmount.String(), r.FeeRate.String(), r.FeeAmount.String(),
+	})
+}
+
+func RechargeSettlementSnapshot(p Payment, r walletdomain.RechargeOrder) string {
+	return digest([]interface{}{RechargeBasis(p, r), p.SettlementBasis, p.PaymentIntent, p.GatewayOrderNo, p.ProviderRef})
 }
 
 // OperatorAudit is an append-only operational trail, not a payment override.
