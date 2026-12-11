@@ -151,19 +151,33 @@ func (s *Client) sendJSONRequest(ctx context.Context, botToken, method string, p
 	return s.doRequest(req)
 }
 
+func redactTelegramURL(raw string) string {
+	const marker = "api.telegram.org/bot"
+	idx := strings.Index(raw, marker)
+	if idx < 0 {
+		return raw
+	}
+	start := idx + len(marker)
+	end := start
+	for end < len(raw) && raw[end] != '/' && raw[end] != '"' && raw[end] != ' ' {
+		end++
+	}
+	return raw[:start] + "[REDACTED]" + raw[end:]
+}
+
 func (s *Client) doRequest(req *http.Request) error {
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", notifycontract.ErrNotifySendFailed, err)
+		return fmt.Errorf("%w: %s", notifycontract.ErrNotifySendFailed, redactTelegramURL(err.Error()))
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return fmt.Errorf("%w: %v", notifycontract.ErrNotifySendFailed, err)
+		return fmt.Errorf("%w: %s", notifycontract.ErrNotifySendFailed, redactTelegramURL(err.Error()))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w: telegram status=%d body=%s", notifycontract.ErrNotifySendFailed, resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("%w: telegram status=%d body=%s", notifycontract.ErrNotifySendFailed, resp.StatusCode, redactTelegramURL(strings.TrimSpace(string(body))))
 	}
 
 	var parsed telegramSendMessageResponse

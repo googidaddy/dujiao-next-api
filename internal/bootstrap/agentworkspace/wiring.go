@@ -61,6 +61,21 @@ func NewHandler(c *container.Container) *supplypoolhttp.AgentWorkspaceHandler {
 		}
 	}
 
+	requireUnlockedAgent := func(userID uint) error {
+		policyCfg, _ := c.SupplyPoolService.GetApiCredentialPolicy()
+		if !policyCfg.AgentWorkspaceEnabled {
+			return supplypoolhttp.ErrAgentWorkspaceDisabled
+		}
+		if c.ApiCredentialRepo == nil || userID == 0 {
+			return supplypoolhttp.ErrAgentNotUnlocked
+		}
+		cred, err := c.ApiCredentialRepo.GetByUserID(userID)
+		if err != nil || cred == nil || cred.Status != constants.ApiCredentialStatusApproved || !cred.IsActive {
+			return supplypoolhttp.ErrAgentNotUnlocked
+		}
+		return nil
+	}
+
 	return supplypoolhttp.NewAgentWorkspaceHandler(supplypoolhttp.AgentWorkspaceDependencies{
 		GetOverview: func(userID uint) (*supplypoolapp.AgentWorkspaceOverview, error) {
 			return c.SupplyPoolService.BuildAgentWorkspaceOverview(
@@ -71,18 +86,33 @@ func NewHandler(c *container.Container) *supplypoolhttp.AgentWorkspaceHandler {
 			)
 		},
 		ListBatches: func(userID uint, page, pageSize int) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error) {
+			if err := requireUnlockedAgent(userID); err != nil {
+				return nil, 0, 0, err
+			}
 			return c.SupplyPoolService.ListAgentWorkspaceBatches(userID, page, pageSize)
 		},
 		GetBatchDetail: func(userID uint, orderNo string) (*supplypoolcontract.AgentWorkspaceBatchSummary, error) {
+			if err := requireUnlockedAgent(userID); err != nil {
+				return nil, err
+			}
 			return c.SupplyPoolService.GetAgentWorkspaceBatchDetail(userID, orderNo)
 		},
 		CheckBatchStatus: func(ctx context.Context, userID uint, orderNo string) ([]supplypoolapp.LocalCardStatusItem, error) {
+			if err := requireUnlockedAgent(userID); err != nil {
+				return nil, err
+			}
 			return c.SupplyPoolService.CheckAgentBatchLocalStatus(ctx, userID, orderNo)
 		},
 		ListRecharges: func(userID uint, page, pageSize int) ([]supplypoolcontract.AgentWorkspaceRechargeRow, int64, error) {
+			if err := requireUnlockedAgent(userID); err != nil {
+				return nil, 0, err
+			}
 			return c.SupplyPoolService.ListAgentWorkspaceRecharges(userID, page, pageSize)
 		},
 		ListTransactions: func(userID uint, page, pageSize int) ([]supplypoolcontract.AgentWorkspaceTxnRow, int64, error) {
+			if err := requireUnlockedAgent(userID); err != nil {
+				return nil, 0, err
+			}
 			return c.SupplyPoolService.ListAgentWorkspaceTransactions(userID, page, pageSize)
 		},
 		ExecutePurchase: func(ctx context.Context, input supplypoolhttp.AgentPurchaseInput) (*supplypoolhttp.AgentPurchaseResult, error) {
@@ -213,7 +243,7 @@ func NewHandler(c *container.Container) *supplypoolhttp.AgentWorkspaceHandler {
 				return nil, err
 			}
 
-			// 写入 downstream_order_refs 使幂等重放与后台代理经营大盘自动兼容网页代理单
+			// 写入 downstream_order_refs 使幂等重放与后台代理经营大盘自动兼容网页代理单；写库失败必须 Fail-Closed 取消未付单退出，严防重试双扣
 			if c.DownstreamOrderRefRepo != nil {
 				ref := &downstreamcallbackdomain.OrderRef{
 					OrderID:           ord.ID,
@@ -223,7 +253,9 @@ func NewHandler(c *container.Container) *supplypoolhttp.AgentWorkspaceHandler {
 					CallbackStatus:    downstreamcallbackdomain.StatusPending,
 				}
 				if refErr := c.DownstreamOrderRefRepo.Create(ref); refErr != nil {
-					logger.Warnw("agent_workspace_create_ref_failed", "order_id", ord.ID, "error", refErr)
+					logger.Errorw("agent_workspace_create_ref_failed", "order_id", ord.ID, "error", refErr)
+					_, _ = c.OrderService.CancelOrder(ord.ID, input.UserID)
+					return nil, fmt.Errorf("create idempotency ref failed: %w", refErr)
 				}
 			}
 

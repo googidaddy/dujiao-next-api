@@ -416,7 +416,7 @@ func (n *ResetTelegramAlertNotifier) sendTelegramMessage(ctx context.Context, me
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("telegram request failed")
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 65536))

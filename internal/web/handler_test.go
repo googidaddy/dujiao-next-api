@@ -292,6 +292,12 @@ func TestRegisterUser_ReservedPathsStay404(t *testing.T) {
 		"/api/v1/nonexistent",
 		"/uploads/missing.png",
 		"/health/subpath",
+		"/var/log/nginx/error.log",
+		"/error.php",
+		"/Public/css/errorCss.css",
+		"/.git/HEAD",
+		"/.env",
+		"/assets/stale-chunk.js",
 	} {
 		t.Run(p, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, p, nil)

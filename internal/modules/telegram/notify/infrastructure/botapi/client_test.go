@@ -245,3 +245,27 @@ func TestTelegramNotifyServiceSendWithBotTokenSendsRemotePhoto(t *testing.T) {
 		t.Fatalf("send with remote photo failed: %v", err)
 	}
 }
+
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestTelegramNotifyServiceRedactsBotTokenOnNetworkFailure(t *testing.T) {
+	svc := NewWithHTTPClient(&http.Client{Transport: failingTransport{}})
+	secretToken := "99887766:AAFakeSecretTelegramTokenValue123"
+	err := svc.SendWithBotToken(context.Background(), secretToken, notifycontract.SendOptions{
+		ChatID:  "10001",
+		Message: "ping",
+	})
+	if err == nil {
+		t.Fatal("expected error on network failure")
+	}
+	if strings.Contains(err.Error(), secretToken) {
+		t.Fatalf("expected bot token to be redacted from error string, got: %s", err.Error())
+	}
+	if !strings.Contains(err.Error(), "bot[REDACTED]") {
+		t.Fatalf("expected bot[REDACTED] marker in error string, got: %s", err.Error())
+	}
+}

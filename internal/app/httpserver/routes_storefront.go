@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"strings"
+
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/app/httpserver/middleware"
 	affiliatebootstrap "github.com/dujiao-next/internal/bootstrap/affiliate"
@@ -175,7 +177,19 @@ func registerStorefrontRoutes(
 
 		// API 对接权限与隐身代理工作台（用户中心）
 		apicredentialtransport.RegisterUserRoutes(user, userApiCredentialHandler)
-		supplypooltransport.RegisterUserAgentRoutes(user, agentworkspacewiring.NewHandler(c))
+		agentWritePrefix := strings.TrimSuffix(giftCardRedeemRule.Prefix, "gift_card_redeem") + "agent_write"
+		agentWriteRule := middleware.RateLimitRule{
+			Prefix:        agentWritePrefix,
+			WindowSeconds: 60,
+			MaxRequests:   30,
+			BlockSeconds:  60,
+			MessageKey:    "error.rate_limited",
+		}
+		supplypooltransport.RegisterUserAgentRoutes(
+			user,
+			agentworkspacewiring.NewHandler(c),
+			middleware.RateLimitMiddleware(redisClient, agentWriteRule, middleware.KeyByUserIDAndIP),
+		)
 	}
 }
 

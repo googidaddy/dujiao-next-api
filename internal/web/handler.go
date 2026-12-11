@@ -193,9 +193,40 @@ func RegisterUser(r *gin.Engine, fsys fs.FS) error {
 			serveAsset(c, fileServer, fp)
 			return
 		}
+		if isMissingAssetOrProbePath(c.Request.URL.Path) {
+			c.String(http.StatusNotFound, "404 page not found")
+			return
+		}
 		serveIndex(c, indexCached)
 	})
 	return nil
+}
+
+// nonSPAProbeExts 明确不属于 Vue Router History 路由的静态资源或扫描器常见探测后缀。
+// 当嵌入文件系统中不存在对应真实文件时直接返回 404，既阻断漏洞扫描器因 200 误判继续爆破，
+// 也防止发版后旧浏览器请求已淘汰的 /assets/*.js chunk 时收到 text/html 造成 MIME 报错。
+var nonSPAProbeExts = map[string]struct{}{
+	".php": {}, ".log": {}, ".env": {}, ".sql": {}, ".bak": {}, ".old": {},
+	".js": {}, ".mjs": {}, ".cjs": {}, ".css": {}, ".map": {}, ".json": {},
+	".xml": {}, ".txt": {}, ".ini": {}, ".yml": {}, ".yaml": {}, ".conf": {},
+	".zip": {}, ".tar": {}, ".gz": {}, ".tgz": {}, ".rar": {}, ".7z": {},
+	".jsp": {}, ".asp": {}, ".aspx": {}, ".cgi": {}, ".sh": {}, ".py": {},
+	".png": {}, ".jpg": {}, ".jpeg": {}, ".gif": {}, ".svg": {}, ".webp": {}, ".ico": {}, ".woff": {}, ".woff2": {},
+}
+
+func isMissingAssetOrProbePath(rawPath string) bool {
+	if strings.Contains(rawPath, "/.") {
+		return true
+	}
+	if strings.HasPrefix(rawPath, "/assets/") || strings.HasPrefix(rawPath, "/var/log/") || strings.HasPrefix(rawPath, "/logs/") {
+		return true
+	}
+	ext := strings.ToLower(path.Ext(rawPath))
+	if ext == "" {
+		return false
+	}
+	_, blocked := nonSPAProbeExts[ext]
+	return blocked
 }
 
 func hasFile(fsys fs.FS, name string) bool {

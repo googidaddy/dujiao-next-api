@@ -162,6 +162,18 @@ func (h *AgentWorkspaceHandler) PurchaseOrder(c *gin.Context) {
 	response.Success(c, res)
 }
 
+func respondAgentGateError(c *gin.Context, err error) bool {
+	if errors.Is(err, ErrAgentWorkspaceDisabled) {
+		c.JSON(http.StatusForbidden, gin.H{"status_code": 403, "msg": "代理工作台暂未开启"})
+		return true
+	}
+	if errors.Is(err, ErrAgentNotUnlocked) {
+		c.JSON(http.StatusForbidden, gin.H{"status_code": 403, "msg": "请先在「API 对接」页面开通代理资格"})
+		return true
+	}
+	return false
+}
+
 func (h *AgentWorkspaceHandler) ListBatches(c *gin.Context) {
 	userID, ok := ginutil.GetUserID(c)
 	if !ok || userID == 0 {
@@ -170,6 +182,9 @@ func (h *AgentWorkspaceHandler) ListBatches(c *gin.Context) {
 	page, pageSize := ginutil.ParsePagination(c)
 	items, total, procCnt, err := h.deps.ListBatches(userID, page, pageSize)
 	if err != nil {
+		if respondAgentGateError(c, err) {
+			return
+		}
 		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
 		return
 	}
@@ -192,6 +207,9 @@ func (h *AgentWorkspaceHandler) GetBatchDetail(c *gin.Context) {
 	}
 	detail, err := h.deps.GetBatchDetail(userID, orderNo)
 	if err != nil {
+		if respondAgentGateError(c, err) {
+			return
+		}
 		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
 		return
 	}
@@ -214,6 +232,9 @@ func (h *AgentWorkspaceHandler) CheckBatchStatus(c *gin.Context) {
 	}
 	items, err := h.deps.CheckBatchStatus(c.Request.Context(), userID, orderNo)
 	if err != nil {
+		if respondAgentGateError(c, err) {
+			return
+		}
 		ginutil.RespondErrorWithMsg(c, response.CodeBadRequest, "暂无法获取卡密激活状态，请稍后再试", err)
 		return
 	}
@@ -230,6 +251,9 @@ func (h *AgentWorkspaceHandler) GetLedger(c *gin.Context) {
 	if tab == "recharges" {
 		items, total, err := h.deps.ListRecharges(userID, page, pageSize)
 		if err != nil {
+			if respondAgentGateError(c, err) {
+				return
+			}
 			ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
 			return
 		}
@@ -241,6 +265,9 @@ func (h *AgentWorkspaceHandler) GetLedger(c *gin.Context) {
 	}
 	items, total, err := h.deps.ListTransactions(userID, page, pageSize)
 	if err != nil {
+		if respondAgentGateError(c, err) {
+			return
+		}
 		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
 		return
 	}

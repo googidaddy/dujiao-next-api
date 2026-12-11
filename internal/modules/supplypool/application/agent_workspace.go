@@ -243,8 +243,14 @@ func (s *Service) BuildAgentWorkspaceOverview(
 		}
 	}
 
-	// 未开通代理资格时严禁输出任何代理商品列表或批发价格
+	// 未开通代理资格时严禁输出任何代理商品列表、四档阶梯门槛或批发价格
 	if !unlocked {
+		out.CurrentTier = nil
+		out.TierSteps = []AgentTierThresholdStep{}
+		out.NextTierProgressPct = 0
+		out.NextTierRemaining = ""
+		out.NextTierName = nil
+		out.StatusLookupEnabled = false
 		return out, nil
 	}
 
@@ -480,12 +486,15 @@ func (s *Service) CheckAgentBatchLocalStatus(ctx context.Context, userID uint, o
 	}
 
 	batchStatusCacheMu.Lock()
-	// 顺手清理过期缓存，防止内存无界增长
+	// 顺手清理过期缓存，防止内存无界增长；极端突发下仍超硬上限时整体清空保底
 	if len(batchStatusCache) > 500 {
 		for k, v := range batchStatusCache {
 			if now.After(v.expiresAt) {
 				delete(batchStatusCache, k)
 			}
+		}
+		if len(batchStatusCache) > 500 {
+			batchStatusCache = make(map[string]cachedBatchStatus, 64)
 		}
 	}
 	batchStatusCache[cacheKey] = cachedBatchStatus{

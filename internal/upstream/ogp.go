@@ -432,7 +432,7 @@ func (a *OGPAdapter) doRequest(
 		if err != nil {
 			return fmt.Errorf("send ogp request: %w", err)
 		}
-		respBody, readErr := io.ReadAll(resp.Body)
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamAPIResponseBytes))
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return fmt.Errorf("read ogp response: %w", readErr)

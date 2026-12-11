@@ -275,6 +275,9 @@ func (a *DujiaoNextAdapter) CancelOrder(ctx context.Context, orderID uint) error
 // maxUpstreamImageBytes 单张上游图片的下载上限，防止异常响应写满磁盘。
 const maxUpstreamImageBytes = 10 << 20
 
+// maxUpstreamAPIResponseBytes 单次上游 JSON API 响应体读取上限（4 MiB），防止恶意/异常流打爆内存。
+const maxUpstreamAPIResponseBytes = 4 << 20
+
 var allowedUpstreamImageExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true}
 
 // DownloadImage 下载图片到本地。
@@ -399,7 +402,7 @@ func (a *DujiaoNextAdapter) doRequest(ctx context.Context, method, path string, 
 		if err != nil {
 			return fmt.Errorf("send request: %w", err)
 		}
-		respBody, readErr := io.ReadAll(resp.Body)
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamAPIResponseBytes))
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return fmt.Errorf("read response: %w", readErr)

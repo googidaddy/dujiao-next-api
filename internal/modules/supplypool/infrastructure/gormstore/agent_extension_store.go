@@ -484,13 +484,17 @@ func (b *Bridge) GetAgentWorkspaceBatchDetail(userID uint, orderNo string) (*sup
 	if b == nil || b.db == nil || userID == 0 || strings.TrimSpace(orderNo) == "" {
 		return nil, nil
 	}
+	agentRootIDs := b.findAgentRootOrderIDs(userID)
+	if len(agentRootIDs) == 0 {
+		return nil, nil
+	}
 	var root orderdomain.Order
 	err := b.db.Preload("Items").
 		Preload("Fulfillment").
 		Preload("Children", "deleted_at IS NULL").
 		Preload("Children.Items").
 		Preload("Children.Fulfillment").
-		Where("order_no = ? AND user_id = ? AND parent_id IS NULL AND deleted_at IS NULL", strings.TrimSpace(orderNo), userID).
+		Where("id IN ? AND order_no = ? AND user_id = ? AND parent_id IS NULL AND deleted_at IS NULL", agentRootIDs, strings.TrimSpace(orderNo), userID).
 		First(&root).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

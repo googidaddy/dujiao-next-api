@@ -3,6 +3,7 @@ package userauthhttp
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
@@ -106,7 +107,7 @@ func (h *UserLoginHandler) UserRegister(c *gin.Context) {
 			return
 		}
 		switch {
-		case errors.Is(err, ErrInvalidEmail):
+		case errors.Is(err, ErrInvalidEmail) || strings.EqualFold(strings.TrimSpace(err.Error()), "invalid email"):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.email_invalid", nil)
 		case errors.Is(err, ErrEmailExists):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.email_exists", nil)

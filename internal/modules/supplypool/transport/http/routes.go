@@ -40,15 +40,17 @@ func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 	admin.PUT("/supply-pool/batch-costs/:batch_id", handler.SaveCardBatchCost)
 }
 
-// RegisterUserAgentRoutes 注册用户端隐身代理工作台接口（需登录 JWT 鉴权）。
-func RegisterUserAgentRoutes(user gin.IRoutes, handler *AgentWorkspaceHandler) {
+// RegisterUserAgentRoutes 注册用户端隐身代理工作台接口（需登录 JWT 鉴权，写与查态接口额外挂载独立用户级限流）。
+func RegisterUserAgentRoutes(user gin.IRoutes, handler *AgentWorkspaceHandler, writeMiddlewares ...gin.HandlerFunc) {
 	if user == nil || handler == nil {
 		return
 	}
 	user.GET("/agent/overview", handler.GetOverview)
-	user.POST("/agent/orders", handler.PurchaseOrder)
+	orderHandlers := append(append([]gin.HandlerFunc{}, writeMiddlewares...), handler.PurchaseOrder)
+	user.POST("/agent/orders", orderHandlers...)
 	user.GET("/agent/batches", handler.ListBatches)
 	user.GET("/agent/batches/:order_no", handler.GetBatchDetail)
-	user.POST("/agent/batches/:order_no/check-status", handler.CheckBatchStatus)
+	statusHandlers := append(append([]gin.HandlerFunc{}, writeMiddlewares...), handler.CheckBatchStatus)
+	user.POST("/agent/batches/:order_no/check-status", statusHandlers...)
 	user.GET("/agent/ledger", handler.GetLedger)
 }

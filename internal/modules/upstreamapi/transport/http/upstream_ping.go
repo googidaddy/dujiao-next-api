@@ -6,6 +6,7 @@ import (
 	"github.com/dujiao-next/internal/constants"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // Ping POST /api/v1/upstream/ping
@@ -52,7 +53,17 @@ func (h *Handler) Ping(c *gin.Context) {
 		}
 	}
 
-	successResponse(c, gin.H{
+	var agentTier gin.H
+	if h.SupplyPool != nil {
+		if _, tierID, tierName, _ := h.SupplyPool.ResolveAgentOrderPrice(userID, getUpstreamCredentialID(c), 0, 0, decimal.Zero, decimal.Zero, false); tierID > 0 {
+			agentTier = gin.H{
+				"id":   tierID,
+				"name": tierName,
+			}
+		}
+	}
+
+	resp := gin.H{
 		"ok":               true,
 		"site_name":        siteName,
 		"protocol_version": "1.0",
@@ -60,5 +71,9 @@ func (h *Handler) Ping(c *gin.Context) {
 		"balance":          balanceStr,
 		"currency":         currency,
 		"member_level":     memberLevel,
-	})
+	}
+	if agentTier != nil {
+		resp["agent_tier"] = agentTier
+	}
+	successResponse(c, resp)
 }

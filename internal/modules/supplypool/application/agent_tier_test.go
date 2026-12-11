@@ -481,6 +481,9 @@ func TestAgentTiersDynamicPricingThresholdAndOrderTrace(t *testing.T) {
 	if err != nil || lockedOverview.Unlocked || len(lockedOverview.Products) != 0 {
 		t.Fatalf("expected locked user overview to expose 0 products, got %+v err=%v", lockedOverview, err)
 	}
+	if len(lockedOverview.TierSteps) != 0 || lockedOverview.CurrentTier != nil || lockedOverview.NextTierName != nil || lockedOverview.StatusLookupEnabled {
+		t.Fatalf("expected locked user overview to hide all wholesale tier steps and lookup flags, got %+v", lockedOverview)
+	}
 
 	unlockedOverview, err := poolSvc.BuildAgentWorkspaceOverview(u1.ID, decimal.NewFromInt(300), "CNY", nil)
 	if err != nil || !unlockedOverview.Unlocked || len(unlockedOverview.Products) == 0 {
