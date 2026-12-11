@@ -441,6 +441,7 @@ const (
 // 对接协议类型常量
 const (
 	ConnectionProtocolDujiaoNext = "dujiao-next"
+	ConnectionProtocolOGP        = "ogp"
 )
 
 // API 凭证状态常量
@@ -514,10 +515,17 @@ const (
 	SettingFieldUpstreamSyncMaxPages    = "sync_max_pages"
 	SettingFieldUpstreamSyncConcurrency = "sync_conn_concurrency"
 
-	SettingKeyApiCredentialConfig     = "api_credential_config"
-	SettingFieldApiMinSpendOrRecharge = "min_spend_or_recharge_amount"
-	SettingFieldApiCredentialDocURL   = "api_doc_url"
-	DefaultApiCredentialMinThreshold  = "1000.00"
+	SettingKeyApiCredentialConfig         = "api_credential_config"
+	SettingFieldApiMinSpendOrRecharge     = "min_spend_or_recharge_amount"
+	SettingFieldApiCredentialDocURL       = "api_doc_url"
+	SettingFieldAgentWorkspaceEnabled     = "agent_workspace_enabled"
+	SettingFieldAgentDefaultRedemptionURL = "default_redemption_url"
+	SettingFieldAgentAnnouncementEnabled  = "announcement_enabled"
+	SettingFieldAgentAnnouncementTitle    = "announcement_title"
+	SettingFieldAgentAnnouncementMarkdown = "announcement_markdown"
+	SettingFieldAgentAnnouncementVersion  = "announcement_version"
+	DefaultApiCredentialMinThreshold      = "100.00"
+	DefaultAgentNeutralRedemptionURL      = "https://plus.185101.xyz"
 
 	SettingKeyCallbackRoutesConfig = "callback_routes_config"
 

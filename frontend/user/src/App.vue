@@ -69,7 +69,7 @@ const AtelierLayout = defineAsyncComponent(() => import('./templates/atelier/lay
 // config 由 router.beforeEach 统一加载，无需在此重复调用
 const appStore = useAppStore()
 const route = useRoute()
-const isResellerConsole = computed(() => route.meta.resellerConsole === true)
+const isResellerConsole = computed(() => route.meta.resellerConsole === true || route.meta.agentConsole === true)
 // getActiveTemplate 读取 appStore.config（响应式），config 加载后会重新计算
 const activeTemplate = computed(() => getActiveTemplate())
 

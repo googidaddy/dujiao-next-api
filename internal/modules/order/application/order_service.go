@@ -156,18 +156,19 @@ func NewOrderService(opts OrderServiceOptions) *OrderService {
 
 // CreateOrderInput 创建订单输入
 type CreateOrderInput struct {
-	UserID              uint
-	ApiCredentialID     uint
-	IsUpstreamAPIOrder  bool
-	Tenant              resellercontract.TenantContext
-	Items               []CreateOrderItem
-	CouponCode          string
-	AffiliateCode       string
-	AffiliateVisitorKey string
-	ClientIP            string
-	ManualFormData      map[string]jsonmap.JSON
-	SkipRiskControl     bool // 完全跳过风控（下游订单）
-	SkipIPRiskControl   bool // 跳过 IP 维度风控（渠道/Bot 订单）
+	UserID               uint
+	ApiCredentialID      uint
+	IsUpstreamAPIOrder   bool
+	SkipAutoStockReserve bool // MTO 超额直采代理单：0 锁本地现货，支付后直接进入 fulfilling 待站长整单直发
+	Tenant               resellercontract.TenantContext
+	Items                []CreateOrderItem
+	CouponCode           string
+	AffiliateCode        string
+	AffiliateVisitorKey  string
+	ClientIP             string
+	ManualFormData       map[string]jsonmap.JSON
+	SkipRiskControl      bool // 完全跳过风控（下游订单）
+	SkipIPRiskControl    bool // 跳过 IP 维度风控（渠道/Bot 订单）
 }
 
 // CreateGuestOrderInput 游客创建订单输入
@@ -249,18 +250,19 @@ func (s *OrderService) CreateOrder(input CreateOrderInput) (*orderdomain.Order, 
 		return nil, ErrInvalidOrderItem
 	}
 	return s.createOrder(orderCreateParams{
-		UserID:              input.UserID,
-		ApiCredentialID:     input.ApiCredentialID,
-		IsUpstreamAPIOrder:  input.IsUpstreamAPIOrder,
-		Tenant:              input.Tenant,
-		Items:               input.Items,
-		CouponCode:          input.CouponCode,
-		AffiliateCode:       input.AffiliateCode,
-		AffiliateVisitorKey: input.AffiliateVisitorKey,
-		ClientIP:            input.ClientIP,
-		ManualFormData:      input.ManualFormData,
-		SkipRiskControl:     input.SkipRiskControl,
-		SkipIPRiskControl:   input.SkipIPRiskControl,
+		UserID:               input.UserID,
+		ApiCredentialID:      input.ApiCredentialID,
+		IsUpstreamAPIOrder:   input.IsUpstreamAPIOrder,
+		SkipAutoStockReserve: input.SkipAutoStockReserve,
+		Tenant:               input.Tenant,
+		Items:                input.Items,
+		CouponCode:           input.CouponCode,
+		AffiliateCode:        input.AffiliateCode,
+		AffiliateVisitorKey:  input.AffiliateVisitorKey,
+		ClientIP:             input.ClientIP,
+		ManualFormData:       input.ManualFormData,
+		SkipRiskControl:      input.SkipRiskControl,
+		SkipIPRiskControl:    input.SkipIPRiskControl,
 	})
 }
 
@@ -295,6 +297,7 @@ type orderCreateParams struct {
 	UserID                   uint
 	ApiCredentialID          uint
 	IsUpstreamAPIOrder       bool
+	SkipAutoStockReserve     bool
 	GuestEmail               string
 	GuestPassword            string
 	GuestLocale              string
@@ -493,7 +496,8 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 	affiliateCode := affiliatedomain.NormalizeCode(input.AffiliateCode)
 	affiliateVisitorKey := strings.TrimSpace(input.AffiliateVisitorKey)
 	var affiliateProfileID *uint
-	if pricingCtx != nil {
+	// 分销单与所有代理单（含 /agent 工作台与 /api/v1/upstream/*）物理隔离推广返利，严防批发价叠加返佣造成毛利倒挂
+	if pricingCtx != nil || input.IsUpstreamAPIOrder {
 		affiliateCode = ""
 		affiliateVisitorKey = ""
 	} else if s.affiliateSvc != nil {
@@ -632,7 +636,7 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 				}
 			}
 
-			if strings.TrimSpace(plan.Item.FulfillmentType) == constants.FulfillmentTypeAuto {
+			if strings.TrimSpace(plan.Item.FulfillmentType) == constants.FulfillmentTypeAuto && !input.SkipAutoStockReserve {
 				secretRepo := tx.CardSecrets()
 				rows, err := secretRepo.ListAvailableByProductForUpdate(plan.Item.ProductID, plan.Item.SKUID, plan.Item.Quantity)
 				if err != nil {
@@ -654,6 +658,7 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 				}
 			}
 			if strings.TrimSpace(plan.Item.FulfillmentType) == constants.FulfillmentTypeManual &&
+				!input.SkipAutoStockReserve &&
 				plan.SKU != nil &&
 				productdomain.ShouldEnforceManualSKUStock(plan.Product, plan.SKU) {
 				affected, err := productSKURepo.ReserveManualStock(plan.Item.SKUID, plan.Item.Quantity)

@@ -1048,7 +1048,12 @@
       "ipWhitelistSaving": "Saving...",
       "ipWhitelistSaved": "IP allowlist saved and active immediately.",
       "ipWhitelistSaveFailed": "Failed to save IP allowlist. Check format and retry.",
-      "ipWhitelistRemoveAria": "Remove IP {ip}"
+      "ipWhitelistRemoveAria": "Remove IP {ip}",
+      "workspaceBannerTitle": "Agent Workspace (Quick Web Fulfillment)",
+      "workspaceBannerDesc": "Order cards in bulk using your wallet balance without writing integration code, with dual copy modes (Pure Codes / Codes + Neutral Activation URL) and batch status checks. Bookmark the link for quick access.",
+      "workspaceOpenBtn": "Open Agent Workspace",
+      "workspaceCopyUrlBtn": "Copy Workspace Link",
+      "workspaceUrlCopied": "Agent Workspace URL copied"
     }
   },
   "auth": {
@@ -1825,5 +1830,138 @@
     "authInvalid": "Credentials mismatch, please try again",
     "authSubmit": "Save and search",
     "authClear": "Clear saved info"
+  },
+  "agentWorkspace": {
+    "brandTitle": "Agent Workspace",
+    "nav": {
+      "catalog": "Buy Card Codes",
+      "batches": "My Cards / Batches",
+      "more": "More Tools",
+      "recharge": "Wallet Top-Up",
+      "ledger": "Transactions",
+      "api": "API Integration",
+      "backStore": "Back to Store"
+    },
+    "topBar": {
+      "balanceLabel": "Available Balance",
+      "tierLabel": "Current Agent Tier",
+      "tierUnmatched": "Pending",
+      "tierHelpAria": "View 4-tier agent progress thresholds",
+      "announcementBtn": "Notices",
+      "rechargeBtn": "+ Top Up"
+    },
+    "locked": {
+      "title": "Agent Workspace Locked",
+      "disabledDesc": "The web Agent Workspace is currently disabled. Please use API endpoints.",
+      "desc": "Reach ¥{threshold} in cumulative net spend or net recharge and activate your credential to unlock bulk web ordering and tier pricing.",
+      "spentLabel": "Cumulative Spend",
+      "rechargedLabel": "Net Recharge",
+      "goActivateBtn": "Activate in API Integration",
+      "goWalletBtn": "Top Up Wallet"
+    },
+    "catalog": {
+      "filterAll": "All Products",
+      "searchPlaceholder": "Filter products...",
+      "empty": "No agent SKUs currently exposed",
+      "retailLabel": "Retail",
+      "stockLabel": "Stock {count}",
+      "soldOut": "Out of Stock",
+      "buyBtn": "Select Qty"
+    },
+    "buyModal": {
+      "title": "Select Card Quantity",
+      "unitPriceLabel": "Your Agent Unit Price",
+      "quantityLabel": "Quantity",
+      "stockCapHint": "Max {max} cards available for this SKU",
+      "totalLabel": "Total Wallet Deduction",
+      "balanceAfterLabel": "Available balance ¥{balance}",
+      "insufficientBalance": "Insufficient wallet balance (short by ¥{shortage})",
+      "goRechargeBtn": "Top Up Wallet First",
+      "confirmBtn": "Confirm & Pay from Wallet",
+      "submittingBtn": "Processing...",
+      "nonWithdrawableHint": "Settled immediately via wallet balance (non-withdrawable, for store & agent purchases only)"
+    },
+    "batches": {
+      "title": "My Cards / Batches",
+      "filterAll": "All",
+      "filterDelivered": "Delivered",
+      "filterProcessing": "正在处理发货...",
+      "statusDelivered": "Delivered",
+      "statusProcessing": "正在处理发货...",
+      "statusRefunded": "Refunded",
+      "statusCanceled": "Canceled",
+      "empty": "No card batch orders yet",
+      "qtyUnit": "{count} pcs",
+      "viewCardsBtn": "View Cards",
+      "processingHint": "Order accepted — card codes will appear here once fulfilled",
+      "drawerTitle": "Batch Card Extraction",
+      "copyPureBtn": "Copy Pure Codes",
+      "copyWithUrlBtn": "Copy Codes + Activation URL",
+      "exportPureTxtBtn": "Export Pure TXT",
+      "checkStatusBtn": "Check Activation Status",
+      "checkingStatusBtn": "Checking...",
+      "activationUrlLabel": "Activation URL",
+      "copiedPure": "Copied {count} pure card codes",
+      "copiedWithUrl": "Copied {count} card codes with activation URL",
+      "cdkUnused": "Unused",
+      "cdkProcessing": "Processing",
+      "cdkUsed": "Activated",
+      "cdkFailed": "Failed"
+    },
+    "recharge": {
+      "title": "Wallet Balance Top-Up",
+      "nonWithdrawableNotice": "Funds credit instantly upon payment. Wallet balance is strictly for purchases and cannot be withdrawn.",
+      "amountLabel": "Top-Up Amount (CNY)",
+      "amountPlaceholder": "Enter amount",
+      "channelLabel": "Payment Method",
+      "channelLoading": "Loading payment methods...",
+      "noChannels": "No payment channels available for this amount",
+      "feeHint": "Channel fee: {fee}",
+      "submitBtn": "Proceed to Payment",
+      "submittingBtn": "Creating Payment...",
+      "historyTitle": "Top-Up History",
+      "historyEmpty": "No top-up records yet",
+      "colNo": "Recharge No",
+      "colAmount": "Credited",
+      "colPayable": "Payable",
+      "colStatus": "Status",
+      "colTime": "Time",
+      "statusSuccess": "Credited",
+      "statusPending": "Pending",
+      "statusFailed": "Incomplete"
+    },
+    "ledger": {
+      "title": "Wallet Transactions",
+      "empty": "No wallet transactions yet",
+      "colTime": "Time",
+      "colType": "Type",
+      "colDirection": "Direction",
+      "colAmount": "Amount",
+      "colAfter": "Balance After",
+      "colRemark": "Reference / Note",
+      "dirIn": "Credit",
+      "dirOut": "Debit"
+    },
+    "tierModal": {
+      "title": "Agent Tier Thresholds",
+      "desc": "Meeting either cumulative net spend or net recharge automatically promotes your account to the matching agent tier.",
+      "currentMetrics": "Cumulative Spend ¥{spent} · Net Recharge ¥{recharged}",
+      "thresholdMeta": "Spend ≥ ¥{spend} or Recharge ≥ ¥{recharge}",
+      "reached": "Unlocked",
+      "currentBadge": "Current Tier",
+      "maxTierHint": "Highest Black Diamond tier unlocked",
+      "nextTierHint": "¥{remaining} remaining to {tier} ({pct}%)"
+    },
+    "announcement": {
+      "titleFallback": "Platform Notice",
+      "muteTodayBtn": "Mute Today",
+      "muteForeverBtn": "Don't Show Again",
+      "closeBtn": "Got It"
+    },
+    "pagination": {
+      "prev": "Prev",
+      "next": "Next",
+      "pageInfo": "Page {page} / {total}"
+    }
   }
 }

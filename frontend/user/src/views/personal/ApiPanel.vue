@@ -157,6 +157,35 @@
           <!-- Approved / Active -->
           <template v-else>
             <div class="space-y-4">
+              <!-- Stealth Agent Workspace Entry Card (hidden when already inside /agent) -->
+              <div
+                v-if="!props.embeddedInAgent && credential.is_active"
+                class="rounded-2xl border border-primary/25 bg-primary/5 p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div class="min-w-0 space-y-1">
+                  <div class="flex items-center gap-2">
+                    <Sparkles class="h-4 w-4 text-primary shrink-0" />
+                    <h3 class="text-sm font-bold text-foreground">
+                      {{ t('personalCenter.apiPanel.workspaceBannerTitle') }}
+                    </h3>
+                  </div>
+                  <p class="text-xs text-muted-foreground leading-relaxed">
+                    {{ t('personalCenter.apiPanel.workspaceBannerDesc') }}
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button as-child size="sm" class="font-bold">
+                    <router-link to="/agent">
+                      <span>{{ t('personalCenter.apiPanel.workspaceOpenBtn') }}</span>
+                      <ArrowUpRight class="h-3.5 w-3.5 ml-1" />
+                    </router-link>
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" @click="copyWorkspaceUrl">
+                    {{ t('personalCenter.apiPanel.workspaceCopyUrlBtn') }}
+                  </Button>
+                </div>
+              </div>
+
               <!-- First-time notice: secret never viewed -->
               <div
                 v-if="!hasViewedSecret && !newSecret"
@@ -363,12 +392,21 @@ import { useI18n } from 'vue-i18n'
 import { apiCredentialAPI } from '../../api'
 import { pageAlertVariant, pageAlertToneClass, type PageAlert } from '../../utils/alerts'
 import { resolveApiEligibilityState, type RawApplicantEligibility } from '../../utils/apiEligibility'
-import { AlertTriangle, XCircle, Info, Check, Key, Lock, Wallet, ExternalLink } from 'lucide-vue-next'
+import { AlertTriangle, XCircle, Info, Check, Key, Lock, Wallet, ExternalLink, Sparkles, ArrowUpRight } from 'lucide-vue-next'
 import PanelHeading from '../../components/shared/PanelHeading.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+
+const props = withDefaults(
+  defineProps<{
+    embeddedInAgent?: boolean
+  }>(),
+  {
+    embeddedInAgent: false,
+  },
+)
 
 const { t } = useI18n()
 
@@ -619,6 +657,22 @@ const handleAddCurrentIP = async () => {
 const handleRemoveWhitelistIP = async (idx: number) => {
   const next = ipWhitelistItems.value.filter((_, i) => i !== idx)
   await persistIPWhitelist(next, false)
+}
+
+const copyWorkspaceUrl = async () => {
+  const url = `${window.location.origin}/agent`
+  try {
+    await navigator.clipboard.writeText(url)
+    panelAlert.value = {
+      level: 'success',
+      message: t('personalCenter.apiPanel.workspaceUrlCopied'),
+    }
+  } catch {
+    panelAlert.value = {
+      level: 'error',
+      message: t('personalCenter.apiPanel.copyFailed'),
+    }
+  }
 }
 
 onMounted(() => {

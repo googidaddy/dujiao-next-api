@@ -206,6 +206,20 @@ func (b *Bridge) loadPaidAPIOrderBundles(credentialID uint) ([]opsOrderBundle, m
 		}
 	}
 
+	snapCostByOrderID := make(map[uint]decimal.Decimal)
+	if b.db.Migrator().HasTable(&supplypooldomain.OrderCostSnapshot{}) {
+		var snaps []supplypooldomain.OrderCostSnapshot
+		if err := b.db.Select("order_id", "total_cost_amount", "cost_confirmed").
+			Where("order_id IN ? AND cost_confirmed = ?", allLookupIDs, true).
+			Find(&snaps).Error; err == nil {
+			for _, sn := range snaps {
+				if sn.TotalCostAmount.Decimal.IsPositive() {
+					snapCostByOrderID[sn.OrderID] = snapCostByOrderID[sn.OrderID].Add(sn.TotalCostAmount.Decimal)
+				}
+			}
+		}
+	}
+
 	bundles := make([]opsOrderBundle, 0, len(orders))
 	for _, ord := range orders {
 		ref, ok := refByOrderID[ord.ID]
@@ -228,6 +242,14 @@ func (b *Bridge) loadPaidAPIOrderBundles(credentialID uint) ([]opsOrderBundle, m
 		if len(ord.Children) > 0 && rawCost.IsZero() {
 			for _, ch := range ord.Children {
 				rawCost = rawCost.Add(planCostByOrderID[ch.ID])
+			}
+		}
+		if rawCost.IsZero() {
+			rawCost = snapCostByOrderID[ord.ID]
+			if len(ord.Children) > 0 && rawCost.IsZero() {
+				for _, ch := range ord.Children {
+					rawCost = rawCost.Add(snapCostByOrderID[ch.ID])
+				}
 			}
 		}
 		if rawCost.IsZero() {
@@ -516,26 +538,35 @@ func (b *Bridge) GetAgentOperationsOverview(window string, tiers []supplypooldom
 
 		if (bd.Order.Status == constants.OrderStatusPaid || bd.Order.Status == constants.OrderStatusFulfilling) && bd.NetGMV.IsPositive() {
 			isManual := false
+			isMTO := false
+			manualQty := 0
 			var firstItem orderdomain.OrderItem
 			for _, it := range bd.LeafItems {
 				if it.FulfillmentType == constants.FulfillmentTypeManual {
+					if !isManual {
+						firstItem = it
+					}
 					isManual = true
-					firstItem = it
-					break
+					manualQty += it.Quantity
+					if v, ok := it.SKUSnapshotJSON["agent_mto_backorder"].(bool); ok && v {
+						isMTO = true
+					}
 				}
 			}
 			if isManual {
 				u := credUserLookup[bd.Ref.ApiCredentialID]
 				pendingManual = append(pendingManual, supplypoolcontract.AgentOpsPendingManualSignal{
-					OrderID:      bd.Order.ID,
-					OrderNo:      bd.Order.OrderNo,
-					CredentialID: bd.Ref.ApiCredentialID,
-					UserID:       bd.Order.UserID,
-					AgentEmail:   u.Email,
-					ProductTitle: extractItemTitle(firstItem, skuMeta),
-					SpecValues:   extractItemSpecValues(firstItem, skuMeta),
-					Amount:       bd.NetGMV.StringFixed(2),
-					PaidAt:       bd.Order.PaidAt,
+					OrderID:        bd.Order.ID,
+					OrderNo:        bd.Order.OrderNo,
+					CredentialID:   bd.Ref.ApiCredentialID,
+					UserID:         bd.Order.UserID,
+					AgentEmail:     u.Email,
+					ProductTitle:   extractItemTitle(firstItem, skuMeta),
+					SpecValues:     extractItemSpecValues(firstItem, skuMeta),
+					Quantity:       manualQty,
+					IsMTOBackorder: isMTO,
+					Amount:         bd.NetGMV.StringFixed(2),
+					PaidAt:         bd.Order.PaidAt,
 				})
 			}
 		}

@@ -1,0 +1,35 @@
+package domain
+
+import (
+	"testing"
+
+	"github.com/shopspring/decimal"
+)
+
+func TestAgentExtensionNormalizersAndCostFloor(t *testing.T) {
+	if NormalizeAgentStockPolicy("show_strict_cap") != AgentStockPolicyShowStrictCap {
+		t.Fatal("expected show_strict_cap")
+	}
+	if NormalizeAgentStockPolicy("unknown") != AgentStockPolicyHideAllowBackorder {
+		t.Fatal("expected default hide_allow_backorder")
+	}
+
+	if url := NormalizeRedemptionURL("https://plus.185101.xyz/redeem/"); url != "https://plus.185101.xyz/redeem" {
+		t.Fatalf("unexpected normalized url: %s", url)
+	}
+	if url := ResolveNeutralRedemptionURL("javascript:alert(1)", "https://plus.185101.xyz/"); url != "https://plus.185101.xyz" {
+		t.Fatalf("expected unsafe scheme rejected to fallback, got %s", url)
+	}
+
+	if !IsBelowCostFloor(decimal.RequireFromString("115.00"), decimal.RequireFromString("118.50")) {
+		t.Fatal("expected 115.00 < 118.50 to trigger cost floor")
+	}
+	if IsBelowCostFloor(decimal.RequireFromString("118.50"), decimal.RequireFromString("118.50")) {
+		t.Fatal("expected equal to cost not to trigger cost floor")
+	}
+
+	codes := ExtractPureCardCodes("ZS111111  激活网址: https://plus.185101.xyz\n\nZS222222\n")
+	if len(codes) != 2 || codes[0] != "ZS111111" || codes[1] != "ZS222222" {
+		t.Fatalf("unexpected extracted pure card codes: %#v", codes)
+	}
+}

@@ -352,6 +352,9 @@ export interface SupplyPoolLocalSKUView {
   price_amount: string | number
   cost_price_amount: string | number
   upstream_enabled?: boolean
+  agent_display_name?: string
+  agent_stock_policy?: 'hide_allow_backorder' | 'show_strict_cap' | string
+  redemption_url_override?: string
   is_active: boolean
   auto_stock_available: number
   manual_stock_total?: number
@@ -563,8 +566,36 @@ export interface AgentOpsPendingManualSignal {
   agent_email: string
   product_title: Record<string, string>
   spec_values: Record<string, string>
+  quantity?: number
+  is_mto_backorder?: boolean
   amount: string
   paid_at?: string
+}
+
+export interface SKUAgentExposureItemPayload {
+  sku_id: number
+  upstream_enabled?: boolean
+  agent_display_name?: string
+  stock_policy?: 'hide_allow_backorder' | 'show_strict_cap' | string
+  redemption_url_override?: string
+}
+
+export interface SaveApiCredentialPolicyPayload {
+  min_spend_or_recharge_amount: number
+  api_doc_url: string
+  agent_workspace_enabled?: boolean
+  default_redemption_url?: string
+  announcement_enabled?: boolean
+  announcement_title?: string
+  announcement_markdown?: string
+}
+
+export interface CardBatchCostRecord {
+  id: number
+  batch_id: number
+  unit_cost: string | number
+  currency: string
+  cost_confirmed: boolean
 }
 
 export interface AgentOpsNearUpgradeSignal {
@@ -1081,7 +1112,11 @@ export const adminAPI = {
   ) => api.post(`/admin/supply-pool/agent-matrix/${productId}/prices`, data),
   setProductAgentExposure: (
     productId: number,
-    data: { upstream_enabled?: boolean; sku_enabled?: Record<number, boolean> },
+    data: {
+      upstream_enabled?: boolean
+      sku_enabled?: Record<number, boolean>
+      sku_policies?: SKUAgentExposureItemPayload[]
+    },
   ) => api.put(`/admin/supply-pool/agent-matrix/${productId}/exposure`, data),
   batchSetProductsAgentExposure: (data: { product_ids: number[]; upstream_enabled: boolean }) =>
     api.post('/admin/supply-pool/agent-exposure/batch', data),
@@ -1091,8 +1126,16 @@ export const adminAPI = {
   getAgentOperationDetail: (credentialId: number) =>
     api.get(`/admin/supply-pool/agent-operations/${credentialId}`),
   getApiCredentialPolicy: () => api.get('/admin/supply-pool/credential-policy'),
-  saveApiCredentialPolicy: (data: { min_spend_or_recharge_amount: number; api_doc_url: string }) =>
+  saveApiCredentialPolicy: (data: SaveApiCredentialPolicyPayload) =>
     api.put('/admin/supply-pool/credential-policy', data),
+  deliverMTOOrder: (orderId: number, data: { payload: string; unit_cost: number }) =>
+    api.post(`/admin/supply-pool/mto-orders/${orderId}/deliver`, data),
+  getCardBatchCosts: (batchIds: number[]) =>
+    api.get('/admin/supply-pool/batch-costs', {
+      params: { batch_ids: batchIds.join(',') },
+    }),
+  saveCardBatchCost: (batchId: number, data: { unit_cost: number; confirmed?: boolean }) =>
+    api.put(`/admin/supply-pool/batch-costs/${batchId}`, data),
 
   // 对账管理
   runReconciliation: (data: { connection_id: number; type: string; time_range_start: string; time_range_end: string }) => api.post('/admin/reconciliation/run', data),

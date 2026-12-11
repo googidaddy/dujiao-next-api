@@ -3,13 +3,15 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
-import { adminAPI, type AdminCardSecretQueryPayload } from '@/api/admin'
+import { adminAPI, type AdminCardSecretQueryPayload, type CardBatchCostRecord } from '@/api/admin'
 import type { AdminProduct, AdminProductSKU, AdminCardSecret, AdminCardSecretBatch } from '@/api/types'
 import { Upload, PackagePlus } from 'lucide-vue-next'
 import IdCell from '@/components/IdCell.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogHeader, DialogScrollContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { notifyError, notifySuccess } from '@/utils/notify'
 import { toggleArrayMember } from '@/lib/utils'
 import ListPagination from '@/components/ListPagination.vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -38,6 +40,11 @@ const statsLoading = ref(false)
 
 const batches = ref<AdminCardSecretBatch[]>([])
 const batchesLoading = ref(false)
+const batchCostsMap = ref<Record<number, CardBatchCostRecord>>({})
+const showBatchCostModal = ref(false)
+const batchCostSaving = ref(false)
+const editingCostBatch = ref<AdminCardSecretBatch | null>(null)
+const editingBatchUnitCost = ref('')
 const batchPagination = ref({
   page: 1,
   page_size: 10,
@@ -413,6 +420,24 @@ const fetchBatches = async (page = 1, options: ListFetchOptions = {}) => {
     })
     batches.value = response.data.data || []
     batchPagination.value = response.data.pagination || batchPagination.value
+    const batchIds = batches.value
+      .map((b: AdminCardSecretBatch) => Number(b?.id || 0))
+      .filter((id: number) => Number.isFinite(id) && id > 0)
+    if (batchIds.length > 0) {
+      try {
+        const costRes = await adminAPI.getCardBatchCosts(batchIds)
+        const items: CardBatchCostRecord[] = Array.isArray(costRes.data?.data?.items) ? costRes.data.data.items : []
+        const nextMap: Record<number, CardBatchCostRecord> = {}
+        items.forEach((item) => {
+          nextMap[Number(item.batch_id)] = item
+        })
+        batchCostsMap.value = nextMap
+      } catch {
+        batchCostsMap.value = {}
+      }
+    } else {
+      batchCostsMap.value = {}
+    }
   } catch {
     if (!options.preserveRows) batches.value = []
   } finally {
@@ -713,6 +738,43 @@ const cardSecretStatusClass = (status: string) => {
 const batchSkuLabel = (batch: AdminCardSecretBatch) => resolveSkuLabelById(Number(batch?.sku_id || 0))
 const secretSkuLabel = (secret: AdminCardSecret) => resolveSkuLabelById(Number(secret?.sku_id || 0))
 
+const getBatchCostInfo = (batchId: number): CardBatchCostRecord | null => {
+  return batchCostsMap.value[Number(batchId)] || null
+}
+
+const openBatchCostModal = (batch: AdminCardSecretBatch) => {
+  editingCostBatch.value = batch
+  const existing = getBatchCostInfo(Number(batch.id || 0))
+  editingBatchUnitCost.value = existing && existing.cost_confirmed ? String(existing.unit_cost) : ''
+  showBatchCostModal.value = true
+}
+
+const submitBatchCostModal = async () => {
+  if (!editingCostBatch.value) return
+  const parsed = Number(editingBatchUnitCost.value)
+  if (!Number.isFinite(parsed) || parsed < 0) return
+  batchCostSaving.value = true
+  try {
+    const batchId = Number(editingCostBatch.value.id)
+    const res = await adminAPI.saveCardBatchCost(batchId, {
+      unit_cost: parsed,
+      confirmed: true,
+    })
+    if (res.data?.data) {
+      batchCostsMap.value = {
+        ...batchCostsMap.value,
+        [batchId]: res.data.data,
+      }
+    }
+    notifySuccess(t('admin.cardSecrets.batchCostSaved'))
+    showBatchCostModal.value = false
+  } catch (err: any) {
+    notifyError(err?.response?.data?.msg || err?.message)
+  } finally {
+    batchCostSaving.value = false
+  }
+}
+
 onMounted(async () => {
   await loadProductOptions()
   await fetchCardSecrets(1)
@@ -919,6 +981,27 @@ onMounted(async () => {
               </span>
               <span class="rounded-full border border-border bg-muted/40 px-2 py-1 text-muted-foreground">
                 {{ t('admin.cardSecrets.stats.used') }} {{ batch.used_count }}
+              </span>
+              <span
+                v-if="getBatchCostInfo(Number(batch.id || 0))?.cost_confirmed"
+                class="rounded-full border border-sky-200 bg-sky-50 px-2 py-1 font-mono text-sky-700"
+              >
+                {{ t('admin.cardSecrets.batchCostSetBadge', { cost: getBatchCostInfo(Number(batch.id || 0))?.unit_cost }) }}
+              </span>
+              <span
+                v-else
+                class="rounded-full border border-dashed border-amber-300 bg-amber-50/70 px-2 py-1 text-amber-700"
+              >
+                {{ t('admin.cardSecrets.batchCostUnsetBadge') }}
+              </span>
+              <span
+                role="button"
+                tabindex="0"
+                class="rounded-full border border-primary/30 bg-primary/5 px-2.5 py-1 text-primary hover:bg-primary/10 font-medium"
+                @click.stop="openBatchCostModal(batch)"
+                @keydown.enter.stop="openBatchCostModal(batch)"
+              >
+                {{ t('admin.cardSecrets.batchCostEditBtn') }}
               </span>
             </div>
             <p v-if="batch.note" class="mt-3 line-clamp-2 text-xs text-muted-foreground">{{ batch.note }}</p>
@@ -1165,5 +1248,38 @@ onMounted(async () => {
       :card-secret="editingCardSecret"
       @success="handleEditSuccess"
     />
+
+    <Dialog v-model:open="showBatchCostModal">
+      <DialogScrollContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{{ t('admin.cardSecrets.batchCostModalTitle') }}</DialogTitle>
+        </DialogHeader>
+        <div v-if="editingCostBatch" class="space-y-4 text-xs">
+          <p class="text-muted-foreground">{{ t('admin.cardSecrets.batchCostModalDesc') }}</p>
+          <div class="rounded-lg border bg-muted/20 p-3 font-mono">
+            #{{ editingCostBatch.id }} · {{ editingCostBatch.batch_no || '-' }} ({{ batchSkuLabel(editingCostBatch) }})
+          </div>
+          <div class="space-y-1.5">
+            <label class="block text-xs font-medium text-foreground">{{ t('admin.cardSecrets.unitCostLabel') }}</label>
+            <Input
+              v-model="editingBatchUnitCost"
+              type="number"
+              step="0.01"
+              min="0"
+              class="font-mono"
+              :placeholder="t('admin.cardSecrets.unitCostPlaceholder')"
+            />
+          </div>
+          <div class="flex justify-end gap-2">
+            <Button variant="outline" size="sm" @click="showBatchCostModal = false">
+              {{ t('admin.common.cancel') }}
+            </Button>
+            <Button size="sm" :disabled="batchCostSaving" @click="submitBatchCostModal">
+              {{ t('admin.common.save') }}
+            </Button>
+          </div>
+        </div>
+      </DialogScrollContent>
+    </Dialog>
   </div>
 </template>

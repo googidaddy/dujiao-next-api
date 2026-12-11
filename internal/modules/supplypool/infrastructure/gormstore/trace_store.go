@@ -17,9 +17,30 @@ import (
 	settingsintegration "github.com/dujiao-next/internal/modules/settings/schema/integration"
 	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
+	walletdomain "github.com/dujiao-next/internal/modules/wallet/domain"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
+
+func (b *Bridge) netRechargedAmount(userID uint, rawTotalRecharged decimal.Decimal) decimal.Decimal {
+	net := rawTotalRecharged.Round(2)
+	if b == nil || b.db == nil || userID == 0 || net.LessThanOrEqual(decimal.Zero) {
+		return decimal.Zero
+	}
+	if b.db.Migrator().HasTable(&walletdomain.RechargeOrder{}) {
+		var refundedSum decimal.Decimal
+		if err := b.db.Model(&walletdomain.RechargeOrder{}).
+			Select("COALESCE(SUM(refunded_amount), 0)").
+			Where("user_id = ? AND refunded_amount > 0 AND deleted_at IS NULL", userID).
+			Scan(&refundedSum).Error; err == nil && refundedSum.IsPositive() {
+			net = net.Sub(refundedSum).Round(2)
+		}
+	}
+	if net.IsNegative() {
+		return decimal.Zero
+	}
+	return net
+}
 
 var (
 	_ apicredentialcontract.PolicyProvider = (*Bridge)(nil)
@@ -41,7 +62,10 @@ func (b *Bridge) EvaluateApplicant(userID uint, hasApprovedCredential bool) (api
 		var u userdomain.User
 		if err := b.db.Select("id", "total_spent", "total_recharged").Where("id = ? AND deleted_at IS NULL", userID).First(&u).Error; err == nil {
 			spent = u.TotalSpent.Decimal.Round(2)
-			recharged = u.TotalRecharged.Decimal.Round(2)
+			if spent.IsNegative() {
+				spent = decimal.Zero
+			}
+			recharged = b.netRechargedAmount(userID, u.TotalRecharged.Decimal)
 		}
 	}
 
@@ -105,11 +129,15 @@ func (b *Bridge) GetAgentBuyerContext(userID, credentialID uint) (*supplypoolcon
 		}
 		return nil, err
 	}
+	netSpent := u.TotalSpent.Decimal.Round(2)
+	if netSpent.IsNegative() {
+		netSpent = decimal.Zero
+	}
 	ctx := &supplypoolcontract.AgentBuyerContext{
 		UserID:         u.ID,
 		Email:          u.Email,
-		TotalSpent:     u.TotalSpent.Decimal,
-		TotalRecharged: u.TotalRecharged.Decimal,
+		TotalSpent:     netSpent,
+		TotalRecharged: b.netRechargedAmount(u.ID, u.TotalRecharged.Decimal),
 	}
 
 	if b.db.Migrator().HasTable(&apicredentialdomain.ApiCredential{}) {
@@ -154,6 +182,7 @@ func (b *Bridge) ListOrderTraceSummaries(
 	leafIDs := make([]uint, 0, len(orders)*2)
 	orderRootMap := make(map[uint]uint, len(orders))
 	orderLeafMap := make(map[uint][]uint, len(orders))
+
 	for _, ord := range orders {
 		rID := ord.ID
 		if ord.ParentID != nil && *ord.ParentID > 0 {
@@ -234,6 +263,16 @@ func (b *Bridge) ListOrderTraceSummaries(
 		}
 	}
 
+	snapsByLeaf := make(map[uint]supplypooldomain.OrderCostSnapshot)
+	if b.db.Migrator().HasTable(&supplypooldomain.OrderCostSnapshot{}) {
+		var snaps []supplypooldomain.OrderCostSnapshot
+		if err := b.db.Where("order_id IN ?", leafIDs).Find(&snaps).Error; err == nil {
+			for _, sn := range snaps {
+				snapsByLeaf[sn.OrderID] = sn
+			}
+		}
+	}
+
 	for _, ord := range orders {
 		sum := supplypoolcontract.OrderTraceSummary{
 			OrderID:    ord.ID,
@@ -309,7 +348,27 @@ func (b *Bridge) ListOrderTraceSummaries(
 			sum.SupplyConnections = connList
 			sum.ActualSupplyCost = supplyCost.StringFixed(2)
 		} else {
-			supplyCost = computeOrderItemsSnapshotCost(ord)
+			snapCost := decimal.Zero
+			hasConfirmedSnap := false
+			for _, leafID := range leaves {
+				if sn, ok := snapsByLeaf[leafID]; ok {
+					if sn.OrderSource == supplypooldomain.OrderSourceAgentWeb && sum.SourceType == "retail" {
+						sum.SourceType = "agent_web"
+						if sn.AgentTierName != "" {
+							sum.AgentTierName = sn.AgentTierName
+						}
+					}
+					if sn.CostConfirmed && sn.TotalCostAmount.Decimal.IsPositive() {
+						snapCost = snapCost.Add(sn.TotalCostAmount.Decimal)
+						hasConfirmedSnap = true
+					}
+				}
+			}
+			if hasConfirmedSnap {
+				supplyCost = snapCost.Round(2)
+			} else {
+				supplyCost = computeOrderItemsSnapshotCost(ord)
+			}
 			if supplyCost.IsPositive() {
 				sum.ActualSupplyCost = supplyCost.StringFixed(2)
 			}
@@ -543,7 +602,30 @@ func (b *Bridge) GetOrderTraceBundle(
 	}
 
 	if view.SupplyMode == "local" {
-		supplyCost = computeOrderItemsSnapshotCost(ord)
+		snapCost := decimal.Zero
+		hasConfirmedSnap := false
+		if b.db.Migrator().HasTable(&supplypooldomain.OrderCostSnapshot{}) {
+			var snaps []supplypooldomain.OrderCostSnapshot
+			if err := b.db.Where("order_id IN ?", leafIDs).Find(&snaps).Error; err == nil {
+				for _, sn := range snaps {
+					if sn.OrderSource == supplypooldomain.OrderSourceAgentWeb && view.Downstream.SourceType == "retail" {
+						view.Downstream.SourceType = "agent_web"
+						if sn.AgentTierName != "" && view.Downstream.AgentTierName == "" {
+							view.Downstream.AgentTierName = sn.AgentTierName
+						}
+					}
+					if sn.CostConfirmed && sn.TotalCostAmount.Decimal.IsPositive() {
+						snapCost = snapCost.Add(sn.TotalCostAmount.Decimal)
+						hasConfirmedSnap = true
+					}
+				}
+			}
+		}
+		if hasConfirmedSnap {
+			supplyCost = snapCost.Round(2)
+		} else {
+			supplyCost = computeOrderItemsSnapshotCost(ord)
+		}
 	}
 
 	paid := ord.TotalAmount.Decimal

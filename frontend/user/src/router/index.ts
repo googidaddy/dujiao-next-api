@@ -224,6 +224,12 @@ const router = createRouter({
             meta: { requiresUserAuth: true }
         },
         {
+            path: '/agent',
+            name: 'agent-workspace',
+            component: () => import('../agent/AgentWorkspace.vue'),
+            meta: { requiresUserAuth: true, agentConsole: true },
+        },
+        {
             path: '/me/reseller',
             name: 'personal-center-reseller',
             redirect: '/reseller',

@@ -107,6 +107,9 @@ func AutoMigrate() error {
 		&supplypooldomain.PoolLeg{},
 		&supplypooldomain.AgentTier{},
 		&supplypooldomain.AgentTierPrice{},
+		&supplypooldomain.AgentSKUPolicy{},
+		&supplypooldomain.CardBatchCost{},
+		&supplypooldomain.OrderCostSnapshot{},
 		&procurementdomain.Order{},
 		&downstreamcallbackdomain.OrderRef{},
 		&reconciliationdomain.Job{},
@@ -194,32 +197,38 @@ func ensureDefaultAgentTiersSeed(db *gorm.DB) error {
 	}
 	seeds := []supplypooldomain.AgentTier{
 		{
-			NameJSON:            map[string]interface{}{"zh-CN": "入门代理", "zh-TW": "入門代理", "en-US": "Starter Agent"},
-			Slug:                "agent-starter",
+			NameJSON:            map[string]interface{}{"zh-CN": "基础代理", "zh-TW": "基礎代理", "en-US": "Basic Agent"},
+			Slug:                "agent-basic",
 			SortOrder:           10,
-			SpendThreshold:      supplypooldomain.AgentTier{}.SpendThreshold,
-			RechargeThreshold:   supplypooldomain.AgentTier{}.RechargeThreshold,
 			DefaultDiscountRate: supplypooldomain.DefaultNoDiscountRate(),
 			IsActive:            true,
 		},
 		{
-			NameJSON:            map[string]interface{}{"zh-CN": "进阶代理 (满1万)", "zh-TW": "進階代理 (滿1萬)", "en-US": "Pro Agent (10k+)"},
-			Slug:                "agent-10k",
+			NameJSON:            map[string]interface{}{"zh-CN": "进阶代理", "zh-TW": "進階代理", "en-US": "Advanced Agent"},
+			Slug:                "agent-advanced",
 			SortOrder:           20,
 			DefaultDiscountRate: supplypooldomain.DefaultNoDiscountRate(),
 			IsActive:            true,
 		},
 		{
-			NameJSON:            map[string]interface{}{"zh-CN": "核心总代 (满5万)", "zh-TW": "核心總代 (滿5萬)", "en-US": "Core Distributor (50k+)"},
-			Slug:                "agent-50k",
+			NameJSON:            map[string]interface{}{"zh-CN": "钻石代理", "zh-TW": "鑽石代理", "en-US": "Diamond Agent"},
+			Slug:                "agent-diamond",
 			SortOrder:           30,
 			DefaultDiscountRate: supplypooldomain.DefaultNoDiscountRate(),
 			IsActive:            true,
 		},
+		{
+			NameJSON:            map[string]interface{}{"zh-CN": "黑钻代理", "zh-TW": "黑鑽代理", "en-US": "Black Diamond Agent"},
+			Slug:                "agent-black-diamond",
+			SortOrder:           40,
+			DefaultDiscountRate: supplypooldomain.DefaultNoDiscountRate(),
+			IsActive:            true,
+		},
 	}
-	seeds[0].SpendThreshold, seeds[0].RechargeThreshold = supplypooldomain.MustTierThresholds("1000", "1000")
-	seeds[1].SpendThreshold, seeds[1].RechargeThreshold = supplypooldomain.MustTierThresholds("10000", "10000")
-	seeds[2].SpendThreshold, seeds[2].RechargeThreshold = supplypooldomain.MustTierThresholds("50000", "50000")
+	seeds[0].SpendThreshold, seeds[0].RechargeThreshold = supplypooldomain.MustTierThresholds("100", "100")
+	seeds[1].SpendThreshold, seeds[1].RechargeThreshold = supplypooldomain.MustTierThresholds("1000", "1000")
+	seeds[2].SpendThreshold, seeds[2].RechargeThreshold = supplypooldomain.MustTierThresholds("10000", "10000")
+	seeds[3].SpendThreshold, seeds[3].RechargeThreshold = supplypooldomain.MustTierThresholds("100000", "100000")
 	for i := range seeds {
 		if err := db.Create(&seeds[i]).Error; err != nil {
 			return err

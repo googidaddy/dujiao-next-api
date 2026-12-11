@@ -1048,7 +1048,12 @@
       "ipWhitelistSaving": "保存中...",
       "ipWhitelistSaved": "IP 白名單已保存並即時生效。",
       "ipWhitelistSaveFailed": "IP 白名單保存失敗，請檢查格式後重試。",
-      "ipWhitelistRemoveAria": "移除 IP {ip}"
+      "ipWhitelistRemoveAria": "移除 IP {ip}",
+      "workspaceBannerTitle": "代理工作台（網頁快捷拿貨）",
+      "workspaceBannerDesc": "無需編寫程式碼對接，支援網頁一鍵扣餘額提卡、雙模式複製（純卡密 / 卡密+中性啟用網址）與批次驗態。建議複製直達連結加入瀏覽器書籤。",
+      "workspaceOpenBtn": "立即進入代理工作台",
+      "workspaceCopyUrlBtn": "複製工作台網址",
+      "workspaceUrlCopied": "代理工作台直達網址已複製"
     }
   },
   "auth": {
@@ -1825,5 +1830,138 @@
     "authInvalid": "資訊不匹配，請重新輸入",
     "authSubmit": "保存並查詢",
     "authClear": "清除已保存資訊"
+  },
+  "agentWorkspace": {
+    "brandTitle": "代理工作台",
+    "nav": {
+      "catalog": "購買卡密",
+      "batches": "我的卡密 / 批次",
+      "more": "更多功能",
+      "recharge": "錢包儲值",
+      "ledger": "資金流水",
+      "api": "API 接入",
+      "backStore": "返回商城"
+    },
+    "topBar": {
+      "balanceLabel": "可用購卡餘額",
+      "tierLabel": "目前代理等級",
+      "tierUnmatched": "待定級",
+      "tierHelpAria": "查看四檔代理等級門檻進度",
+      "announcementBtn": "平台公告",
+      "rechargeBtn": "+ 儲值餘額"
+    },
+    "locked": {
+      "title": "代理工作台尚未解鎖",
+      "disabledDesc": "目前站點暫未開放網頁代理工作台，請使用 API 對接方式呼叫。",
+      "desc": "累計淨消費或淨儲值滿 ¥{threshold} 並啟用代理憑證後，即可解鎖網頁一鍵拿貨與階梯進貨價。",
+      "spentLabel": "目前累計消費",
+      "rechargedLabel": "目前淨儲值",
+      "goActivateBtn": "前往 API 對接一鍵開通",
+      "goWalletBtn": "前往錢包儲值"
+    },
+    "catalog": {
+      "filterAll": "全部商品",
+      "searchPlaceholder": "搜尋商品簡稱...",
+      "empty": "目前暫無開放的代理拿貨規格",
+      "retailLabel": "零售價",
+      "stockLabel": "庫存 {count}",
+      "soldOut": "暫時缺貨",
+      "buyBtn": "選擇數量拿貨"
+    },
+    "buyModal": {
+      "title": "確認提卡數量",
+      "unitPriceLabel": "目前代理單價",
+      "quantityLabel": "提卡張數",
+      "stockCapHint": "目前規格最高可提 {max} 張",
+      "totalLabel": "本次扣款合計",
+      "balanceAfterLabel": "目前可用餘額 ¥{balance}",
+      "insufficientBalance": "可用餘額不足，還差 ¥{shortage}",
+      "goRechargeBtn": "先去儲值餘額",
+      "confirmBtn": "確認扣款拿貨",
+      "submittingBtn": "正在處理...",
+      "nonWithdrawableHint": "透過錢包餘額即時結算（購卡餘額僅限站內消費，不支援提領）"
+    },
+    "batches": {
+      "title": "我的卡密 / 批次",
+      "filterAll": "全部記錄",
+      "filterDelivered": "已出卡",
+      "filterProcessing": "正在處理發貨...",
+      "statusDelivered": "已出卡",
+      "statusProcessing": "正在處理發貨...",
+      "statusRefunded": "已退款",
+      "statusCanceled": "已取消",
+      "empty": "暫無拿貨批次記錄",
+      "qtyUnit": "{count} 張",
+      "viewCardsBtn": "提取卡密",
+      "processingHint": "訂單已受理，完成後將在此處直接展示整批卡密",
+      "drawerTitle": "批次卡密提取",
+      "copyPureBtn": "複製純卡密",
+      "copyWithUrlBtn": "複製卡密 + 啟用網址",
+      "exportPureTxtBtn": "匯出純卡密 TXT",
+      "checkStatusBtn": "查啟用狀態",
+      "checkingStatusBtn": "查詢中...",
+      "activationUrlLabel": "啟用網址",
+      "copiedPure": "已複製 {count} 張純卡密（可直接匯入發卡網）",
+      "copiedWithUrl": "已複製 {count} 張卡密及啟用網址",
+      "cdkUnused": "未啟用",
+      "cdkProcessing": "儲值中",
+      "cdkUsed": "已啟用",
+      "cdkFailed": "異常"
+    },
+    "recharge": {
+      "title": "錢包餘額儲值",
+      "nonWithdrawableNotice": "儲值即時入帳，僅限代理拿貨與站內消費結算，不支援餘額提領。",
+      "amountLabel": "儲值金額 (CNY)",
+      "amountPlaceholder": "輸入儲值金額",
+      "channelLabel": "選擇支付方式",
+      "channelLoading": "正在載入支付渠道...",
+      "noChannels": "目前金額暫無可用支付方式",
+      "feeHint": "通道手續費：{fee}",
+      "submitBtn": "立即前往支付",
+      "submittingBtn": "建立支付單中...",
+      "historyTitle": "儲值記錄",
+      "historyEmpty": "暫無錢包儲值記錄",
+      "colNo": "儲值單號",
+      "colAmount": "入帳金額",
+      "colPayable": "實付金額",
+      "colStatus": "狀態",
+      "colTime": "時間",
+      "statusSuccess": "已入帳",
+      "statusPending": "待支付",
+      "statusFailed": "未完成"
+    },
+    "ledger": {
+      "title": "錢包資金流水",
+      "empty": "暫無資金變動記錄",
+      "colTime": "時間",
+      "colType": "類型",
+      "colDirection": "方向",
+      "colAmount": "變動金額",
+      "colAfter": "變動後餘額",
+      "colRemark": "關聯單號 / 說明",
+      "dirIn": "入帳",
+      "dirOut": "扣款"
+    },
+    "tierModal": {
+      "title": "代理等級權益階梯門檻",
+      "desc": "累計淨消費或累計淨儲值任一達標即自動晉升至對應代理等級，享受更優階梯進貨價。",
+      "currentMetrics": "目前累計消費 ¥{spent} · 累計淨儲值 ¥{recharged}",
+      "thresholdMeta": "消費滿 ¥{spend} 或 儲值滿 ¥{recharge}",
+      "reached": "已達標",
+      "currentBadge": "目前等級",
+      "maxTierHint": "您已解鎖最高黑鑽代理等級",
+      "nextTierHint": "距晉升「{tier}」還差 ¥{remaining}（目前進度 {pct}%）"
+    },
+    "announcement": {
+      "titleFallback": "平台重要公告",
+      "muteTodayBtn": "今日不再提醒",
+      "muteForeverBtn": "本條不再提醒",
+      "closeBtn": "我知道了"
+    },
+    "pagination": {
+      "prev": "上一頁",
+      "next": "下一頁",
+      "pageInfo": "第 {page} / {total} 頁"
+    }
   }
 }

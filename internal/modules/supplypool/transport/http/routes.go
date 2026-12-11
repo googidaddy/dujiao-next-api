@@ -35,4 +35,20 @@ func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 	admin.GET("/supply-pool/agent-operations/:credential_id", handler.GetAgentOperationDetail)
 	admin.GET("/supply-pool/credential-policy", handler.GetCredentialPolicy)
 	admin.PUT("/supply-pool/credential-policy", handler.SaveCredentialPolicy)
+	admin.POST("/supply-pool/mto-orders/:order_id/deliver", handler.DeliverMTOOrder)
+	admin.GET("/supply-pool/batch-costs", handler.ListCardBatchCosts)
+	admin.PUT("/supply-pool/batch-costs/:batch_id", handler.SaveCardBatchCost)
+}
+
+// RegisterUserAgentRoutes 注册用户端隐身代理工作台接口（需登录 JWT 鉴权）。
+func RegisterUserAgentRoutes(user gin.IRoutes, handler *AgentWorkspaceHandler) {
+	if user == nil || handler == nil {
+		return
+	}
+	user.GET("/agent/overview", handler.GetOverview)
+	user.POST("/agent/orders", handler.PurchaseOrder)
+	user.GET("/agent/batches", handler.ListBatches)
+	user.GET("/agent/batches/:order_no", handler.GetBatchDetail)
+	user.POST("/agent/batches/:order_no/check-status", handler.CheckBatchStatus)
+	user.GET("/agent/ledger", handler.GetLedger)
 }

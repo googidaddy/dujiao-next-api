@@ -2,6 +2,7 @@ package application_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 	settingsgorm "github.com/dujiao-next/internal/modules/settings/infrastructure/gormstore"
+	settingsintegration "github.com/dujiao-next/internal/modules/settings/schema/integration"
 	supplypoolapp "github.com/dujiao-next/internal/modules/supplypool/application"
 	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
@@ -113,6 +115,9 @@ func openPhase2TestDB(t *testing.T) *gorm.DB {
 		&supplypooldomain.PoolLeg{},
 		&supplypooldomain.AgentTier{},
 		&supplypooldomain.AgentTierPrice{},
+		&supplypooldomain.AgentSKUPolicy{},
+		&supplypooldomain.CardBatchCost{},
+		&supplypooldomain.OrderCostSnapshot{},
 	); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
@@ -141,7 +146,12 @@ func TestAgentTiersDynamicPricingThresholdAndOrderTrace(t *testing.T) {
 	credSvc.SetPolicyProvider(bridge)
 
 	// 1. 验证满 1000 申请门槛 + 获批后退款跌破 1000 保持有效
-	_, _ = poolSvc.SaveApiCredentialPolicy(decimal.NewFromInt(1000), "https://apidoc.185101.xyz")
+	_, _ = poolSvc.SaveApiCredentialPolicy(settingsintegration.ApiCredentialConfig{
+		MinSpendOrRecharge:    decimal.NewFromInt(1000),
+		ApiDocURL:             "https://apidoc.185101.xyz",
+		AgentWorkspaceEnabled: true,
+		DefaultRedemptionURL:  "https://plus.185101.xyz",
+	})
 
 	u1 := &userdomain.User{
 		Email:          "agent@test.com",
@@ -227,9 +237,15 @@ func TestAgentTiersDynamicPricingThresholdAndOrderTrace(t *testing.T) {
 	}
 	db.Create(sku)
 
-	// 开启商品 API 暴露白名单
+	// 开启商品 API 暴露白名单 + 写入外挂规格简称与双轨库存策略
 	enable := true
-	if err := poolSvc.SetProductUpstreamExposure(prod.ID, &enable, map[uint]bool{sku.ID: true}); err != nil {
+	if err := poolSvc.SetProductUpstreamExposure(prod.ID, &enable, map[uint]bool{sku.ID: true}, []supplypoolcontract.SKUAgentExposureItem{
+		{
+			SKUID:            sku.ID,
+			AgentDisplayName: "ChatGPT Plus · iOS",
+			StockPolicy:      supplypooldomain.AgentStockPolicyHideAllowBackorder,
+		},
+	}); err != nil {
 		t.Fatalf("set exposure: %v", err)
 	}
 
@@ -452,5 +468,25 @@ func TestAgentTiersDynamicPricingThresholdAndOrderTrace(t *testing.T) {
 	if len(opsDetail.Trend14d) != 14 || len(opsDetail.SKUBreakdown) != 2 || len(opsDetail.RecentOrders) != 2 {
 		t.Fatalf("unexpected agent operation detail structure: trend=%d skus=%d orders=%d",
 			len(opsDetail.Trend14d), len(opsDetail.SKUBreakdown), len(opsDetail.RecentOrders))
+	}
+
+	// 6. 验证成本红线防倒挂守卫 (Cost Floor Guard) 与未激活用户工作台零泄漏
+	if _, err := poolSvc.BatchSaveAgentTierPrices(prod.ID, []supplypoolapp.SaveAgentTierPriceItem{
+		{AgentTierID: t1.ID, SKUID: sku.ID, PricingMode: "fixed", FixedPrice: decimal.RequireFromString("1.00")},
+	}, nil); !errors.Is(err, supplypoolcontract.ErrAgentPriceBelowCost) {
+		t.Fatalf("expected ErrAgentPriceBelowCost when saving fixed price below cost, got %v", err)
+	}
+
+	lockedOverview, err := poolSvc.BuildAgentWorkspaceOverview(999999, decimal.Zero, "CNY", nil)
+	if err != nil || lockedOverview.Unlocked || len(lockedOverview.Products) != 0 {
+		t.Fatalf("expected locked user overview to expose 0 products, got %+v err=%v", lockedOverview, err)
+	}
+
+	unlockedOverview, err := poolSvc.BuildAgentWorkspaceOverview(u1.ID, decimal.NewFromInt(300), "CNY", nil)
+	if err != nil || !unlockedOverview.Unlocked || len(unlockedOverview.Products) == 0 {
+		t.Fatalf("expected unlocked agent overview to expose open products, got %+v err=%v", unlockedOverview, err)
+	}
+	if unlockedOverview.Products[0].DisplayName != "ChatGPT Plus · iOS" || unlockedOverview.Products[0].VisibleStock != nil {
+		t.Fatalf("expected standardized display name and hidden stock under MTO policy, got %+v", unlockedOverview.Products[0])
 	}
 }

@@ -3,6 +3,8 @@ package supplypoolhttp
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 
 	settingsintegration "github.com/dujiao-next/internal/modules/settings/schema/integration"
 	supplypoolapp "github.com/dujiao-next/internal/modules/supplypool/application"
@@ -36,13 +38,16 @@ type SupplyPoolUseCase interface {
 	DeleteAgentTier(id uint) error
 	GetProductAgentMatrix(productID uint) (*supplypoolapp.ProductAgentMatrixView, error)
 	BatchSaveAgentTierPrices(productID uint, items []supplypoolapp.SaveAgentTierPriceItem, clears []supplypoolapp.ClearAgentTierPriceItem) (int, error)
-	SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool) error
+	SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool, skuPolicies []supplypoolcontract.SKUAgentExposureItem) error
 	BatchSetProductsUpstreamEnabled(productIDs []uint, enabled bool) (int64, error)
 	GetOrderTrace(orderID uint) (*supplypoolcontract.OrderTraceView, error)
 	GetAgentOperationsOverview(window string) (*supplypoolcontract.AgentOperationsOverview, error)
 	GetAgentOperationDetail(credentialID uint) (*supplypoolcontract.AgentOperationDetail, error)
 	GetApiCredentialPolicy() (settingsintegration.ApiCredentialConfig, error)
-	SaveApiCredentialPolicy(minSpendOrRecharge decimal.Decimal, apiDocURL string) (settingsintegration.ApiCredentialConfig, error)
+	SaveApiCredentialPolicy(input settingsintegration.ApiCredentialConfig) (settingsintegration.ApiCredentialConfig, error)
+	DeliverMTOOrderWithCost(orderID uint, adminID uint, rawPayload string, unitCost *decimal.Decimal) error
+	SaveCardBatchCost(batchID uint, unitCost decimal.Decimal, confirmed bool) (int, error)
+	ListCardBatchCosts(batchIDs []uint) (map[uint]supplypooldomain.CardBatchCost, error)
 }
 
 type AdminHandler struct {
@@ -572,6 +577,10 @@ func (h *AdminHandler) BatchSaveAgentTierPrices(c *gin.Context) {
 	}
 	savedCount, err := h.service.BatchSaveAgentTierPrices(productID, items, clears)
 	if err != nil {
+		if errors.Is(err, supplypoolcontract.ErrAgentPriceBelowCost) {
+			ginutil.RespondErrorWithMsg(c, response.CodeBadRequest, err.Error(), err)
+			return
+		}
 		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
 		return
 	}
@@ -579,8 +588,9 @@ func (h *AdminHandler) BatchSaveAgentTierPrices(c *gin.Context) {
 }
 
 type setProductExposureRequest struct {
-	UpstreamEnabled *bool         `json:"upstream_enabled"`
-	SKUEnabled      map[uint]bool `json:"sku_enabled"`
+	UpstreamEnabled *bool                                     `json:"upstream_enabled"`
+	SKUEnabled      map[uint]bool                             `json:"sku_enabled"`
+	SKUPolicies     []supplypoolcontract.SKUAgentExposureItem `json:"sku_policies"`
 }
 
 func (h *AdminHandler) SetProductExposure(c *gin.Context) {
@@ -594,7 +604,7 @@ func (h *AdminHandler) SetProductExposure(c *gin.Context) {
 		ginutil.RespondBindError(c, err)
 		return
 	}
-	if err := h.service.SetProductUpstreamExposure(productID, req.UpstreamEnabled, req.SKUEnabled); err != nil {
+	if err := h.service.SetProductUpstreamExposure(productID, req.UpstreamEnabled, req.SKUEnabled, req.SKUPolicies); err != nil {
 		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
 		return
 	}
@@ -666,21 +676,36 @@ func (h *AdminHandler) GetAgentOperationDetail(c *gin.Context) {
 	response.Success(c, detail)
 }
 
+func formatCredentialPolicyResponse(cfg settingsintegration.ApiCredentialConfig) gin.H {
+	return gin.H{
+		"min_spend_or_recharge_amount": cfg.MinSpendOrRecharge.StringFixed(2),
+		"api_doc_url":                  cfg.ApiDocURL,
+		"agent_workspace_enabled":      cfg.AgentWorkspaceEnabled,
+		"default_redemption_url":       cfg.DefaultRedemptionURL,
+		"announcement_enabled":         cfg.AnnouncementEnabled,
+		"announcement_title":           cfg.AnnouncementTitle,
+		"announcement_markdown":        cfg.AnnouncementMarkdown,
+		"announcement_version":         cfg.AnnouncementVersion,
+	}
+}
+
 func (h *AdminHandler) GetCredentialPolicy(c *gin.Context) {
 	cfg, err := h.service.GetApiCredentialPolicy()
 	if err != nil {
 		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
 		return
 	}
-	response.Success(c, gin.H{
-		"min_spend_or_recharge_amount": cfg.MinSpendOrRecharge.StringFixed(2),
-		"api_doc_url":                  cfg.ApiDocURL,
-	})
+	response.Success(c, formatCredentialPolicyResponse(cfg))
 }
 
 type saveCredentialPolicyRequest struct {
-	MinSpendOrRecharge float64 `json:"min_spend_or_recharge_amount"`
-	ApiDocURL          string  `json:"api_doc_url"`
+	MinSpendOrRecharge    float64 `json:"min_spend_or_recharge_amount"`
+	ApiDocURL             string  `json:"api_doc_url"`
+	AgentWorkspaceEnabled *bool   `json:"agent_workspace_enabled"`
+	DefaultRedemptionURL  *string `json:"default_redemption_url"`
+	AnnouncementEnabled   *bool   `json:"announcement_enabled"`
+	AnnouncementTitle     *string `json:"announcement_title"`
+	AnnouncementMarkdown  *string `json:"announcement_markdown"`
 }
 
 func (h *AdminHandler) SaveCredentialPolicy(c *gin.Context) {
@@ -689,13 +714,112 @@ func (h *AdminHandler) SaveCredentialPolicy(c *gin.Context) {
 		ginutil.RespondBindError(c, err)
 		return
 	}
-	cfg, err := h.service.SaveApiCredentialPolicy(decimal.NewFromFloat(req.MinSpendOrRecharge), req.ApiDocURL)
+	cur, _ := h.service.GetApiCredentialPolicy()
+	cur.MinSpendOrRecharge = decimal.NewFromFloat(req.MinSpendOrRecharge)
+	cur.ApiDocURL = req.ApiDocURL
+	if req.AgentWorkspaceEnabled != nil {
+		cur.AgentWorkspaceEnabled = *req.AgentWorkspaceEnabled
+	}
+	if req.DefaultRedemptionURL != nil {
+		cur.DefaultRedemptionURL = *req.DefaultRedemptionURL
+	}
+	if req.AnnouncementEnabled != nil {
+		cur.AnnouncementEnabled = *req.AnnouncementEnabled
+	}
+	if req.AnnouncementTitle != nil {
+		cur.AnnouncementTitle = *req.AnnouncementTitle
+	}
+	if req.AnnouncementMarkdown != nil {
+		cur.AnnouncementMarkdown = *req.AnnouncementMarkdown
+	}
+	cfg, err := h.service.SaveApiCredentialPolicy(cur)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	response.Success(c, formatCredentialPolicyResponse(cfg))
+}
+
+type deliverMTOOrderRequest struct {
+	Payload  string   `json:"payload" binding:"required"`
+	UnitCost *float64 `json:"unit_cost"`
+}
+
+func (h *AdminHandler) DeliverMTOOrder(c *gin.Context) {
+	orderID, err := ginutil.ParseParamUint(c, "order_id")
+	if err != nil || orderID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req deliverMTOOrderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	adminID, _ := ginutil.GetAdminID(c)
+	var unitCostPtr *decimal.Decimal
+	if req.UnitCost != nil {
+		v := decimal.NewFromFloat(*req.UnitCost)
+		unitCostPtr = &v
+	}
+	if err := h.service.DeliverMTOOrderWithCost(orderID, adminID, req.Payload, unitCostPtr); err != nil {
+		ginutil.RespondErrorWithMsg(c, response.CodeBadRequest, err.Error(), err)
+		return
+	}
+	response.Success(c, gin.H{"delivered": true})
+}
+
+func (h *AdminHandler) ListCardBatchCosts(c *gin.Context) {
+	raw := strings.TrimSpace(c.Query("batch_ids"))
+	if raw == "" {
+		response.Success(c, gin.H{"items": map[uint]supplypooldomain.CardBatchCost{}})
+		return
+	}
+	parts := strings.Split(raw, ",")
+	ids := make([]uint, 0, len(parts))
+	for _, p := range parts {
+		if parsed, err := strconv.ParseUint(strings.TrimSpace(p), 10, 64); err == nil && parsed > 0 {
+			ids = append(ids, uint(parsed))
+		}
+	}
+	items, err := h.service.ListCardBatchCosts(ids)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, gin.H{"items": items})
+}
+
+type saveCardBatchCostRequest struct {
+	UnitCost  float64 `json:"unit_cost"`
+	Confirmed *bool   `json:"confirmed"`
+}
+
+func (h *AdminHandler) SaveCardBatchCost(c *gin.Context) {
+	batchID, err := ginutil.ParseParamUint(c, "batch_id")
+	if err != nil || batchID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req saveCardBatchCostRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	uc := decimal.NewFromFloat(req.UnitCost)
+	confirmed := uc.IsPositive()
+	if req.Confirmed != nil {
+		confirmed = *req.Confirmed
+	}
+	refreshed, err := h.service.SaveCardBatchCost(batchID, uc, confirmed)
 	if err != nil {
 		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
 		return
 	}
 	response.Success(c, gin.H{
-		"min_spend_or_recharge_amount": cfg.MinSpendOrRecharge.StringFixed(2),
-		"api_doc_url":                  cfg.ApiDocURL,
+		"batch_id":            batchID,
+		"unit_cost":           uc.Round(4).StringFixed(4),
+		"cost_confirmed":      confirmed && uc.IsPositive(),
+		"refreshed_snapshots": refreshed,
 	})
 }

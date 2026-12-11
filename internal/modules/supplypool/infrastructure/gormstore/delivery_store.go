@@ -15,6 +15,7 @@ import (
 	"github.com/dujiao-next/internal/modules/payment/infrastructure/gormstore/automation"
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
+	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	"github.com/dujiao-next/internal/queue"
 	"github.com/dujiao-next/internal/shared/money"
 	"github.com/dujiao-next/internal/telegramidentity"
@@ -176,6 +177,7 @@ func (b *Bridge) GetProductWithSKUs(productID uint) (*supplypoolcontract.LocalPr
 			ManualStockTotal:   s.ManualStockTotal,
 		})
 	}
+	b.enrichSKUsWithAgentPolicies(view.SKUs)
 	return view, nil
 }
 
@@ -199,7 +201,7 @@ func (b *Bridge) GetSKUByID(skuID uint) (*supplypoolcontract.LocalSKUView, error
 		return nil, err
 	}
 	autoCnt, _ := b.CountAvailableCardSecrets(s.ProductID, s.ID)
-	return &supplypoolcontract.LocalSKUView{
+	skuSlice := []supplypoolcontract.LocalSKUView{{
 		ID:                 s.ID,
 		ProductID:          s.ProductID,
 		SKUCode:            s.SKUCode,
@@ -210,7 +212,9 @@ func (b *Bridge) GetSKUByID(skuID uint) (*supplypoolcontract.LocalSKUView, error
 		IsActive:           s.IsActive,
 		AutoStockAvailable: autoCnt,
 		ManualStockTotal:   s.ManualStockTotal,
-	}, nil
+	}}
+	b.enrichSKUsWithAgentPolicies(skuSlice)
+	return &skuSlice[0], nil
 }
 
 func (b *Bridge) CountAvailableCardSecrets(productID, skuID uint) (int64, error) {
@@ -518,9 +522,12 @@ func (b *Bridge) DeliverMergedOrder(orderID uint, mergedPayload string, now time
 		return nil, err
 	}
 
-	// 同步父订单状态
-	if outcome.Delivered && parentID != nil {
-		_ = b.syncParentOrderStatus(*parentID, now)
+	// 同步父订单状态并持久化供货池合并交付后的真实成本快照
+	if outcome.Delivered {
+		if parentID != nil {
+			_ = b.syncParentOrderStatus(*parentID, now)
+		}
+		_ = b.RecordOrderCostFromFulfillment(orderID, supplypooldomain.OrderSourceRetail, 0, "", false)
 	}
 
 	// 固定意图（USDT）订单的通知与下游回调由 payment_effects Outbox 独占驱动，此处不再额外入队 Redis

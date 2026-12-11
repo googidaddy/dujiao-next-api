@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
+  Bell,
   CheckCircle2,
   Clock,
   Edit3,
@@ -16,6 +17,7 @@ import {
   Globe,
   Layers,
   Lock,
+  PackageCheck,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -29,15 +31,19 @@ import {
   Users,
   Wallet,
 } from 'lucide-vue-next'
+import DOMPurify from 'dompurify'
+import { marked } from 'marked'
 import {
   adminAPI,
   type AgentOperationDetail,
   type AgentOperationsOverview,
   type AgentOperationsWindow,
   type AgentOpsLedgerRow,
+  type AgentOpsPendingManualSignal,
   type ClearAgentTierPriceItemPayload,
   type ProductAgentMatrixView,
   type ProductAgentSKUMatrixRow,
+  type SKUAgentExposureItemPayload,
   type SaveAgentTierPriceItemPayload,
 } from '@/api/admin'
 import type { AdminProduct, AdminUser, AgentTier, PooledProductBadge } from '@/api/types'
@@ -84,9 +90,25 @@ const reportError = (err: unknown) => {
 // ==================== 1. 准入门槛与外链策略 ====================
 const policyLoading = ref(false)
 const policySaving = ref(false)
+const showAnnouncementModal = ref(false)
 const policyForm = reactive({
-  min_spend_or_recharge_amount: '1000.00',
+  min_spend_or_recharge_amount: '100.00',
   api_doc_url: '',
+  agent_workspace_enabled: true,
+  default_redemption_url: 'https://plus.185101.xyz',
+  announcement_enabled: false,
+  announcement_title: '',
+  announcement_markdown: '',
+})
+
+const renderedAnnouncementHtml = computed(() => {
+  const md = policyForm.announcement_markdown.trim()
+  if (!md) return ''
+  const rawHtml = marked.parse(md, { async: false }) as string
+  return DOMPurify.sanitize(rawHtml, {
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'style'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'style'],
+  })
 })
 
 const fetchPolicy = async () => {
@@ -95,8 +117,13 @@ const fetchPolicy = async () => {
     const res = await adminAPI.getApiCredentialPolicy()
     const data = res.data?.data
     if (data) {
-      policyForm.min_spend_or_recharge_amount = String(data.min_spend_or_recharge_amount ?? '1000.00')
+      policyForm.min_spend_or_recharge_amount = String(data.min_spend_or_recharge_amount ?? '100.00')
       policyForm.api_doc_url = String(data.api_doc_url ?? '')
+      policyForm.agent_workspace_enabled = data.agent_workspace_enabled !== false
+      policyForm.default_redemption_url = String(data.default_redemption_url ?? 'https://plus.185101.xyz')
+      policyForm.announcement_enabled = Boolean(data.announcement_enabled)
+      policyForm.announcement_title = String(data.announcement_title ?? '')
+      policyForm.announcement_markdown = String(data.announcement_markdown ?? '')
     }
   } catch (err) {
     reportError(err)
@@ -116,12 +143,23 @@ const handleSavePolicy = async () => {
     const res = await adminAPI.saveApiCredentialPolicy({
       min_spend_or_recharge_amount: minVal,
       api_doc_url: policyForm.api_doc_url.trim(),
+      agent_workspace_enabled: policyForm.agent_workspace_enabled,
+      default_redemption_url: policyForm.default_redemption_url.trim(),
+      announcement_enabled: policyForm.announcement_enabled,
+      announcement_title: policyForm.announcement_title.trim(),
+      announcement_markdown: policyForm.announcement_markdown,
     })
     const saved = res.data?.data
     if (saved) {
       policyForm.min_spend_or_recharge_amount = String(saved.min_spend_or_recharge_amount ?? minVal.toFixed(2))
       policyForm.api_doc_url = String(saved.api_doc_url ?? '')
+      policyForm.agent_workspace_enabled = saved.agent_workspace_enabled !== false
+      policyForm.default_redemption_url = String(saved.default_redemption_url ?? policyForm.default_redemption_url)
+      policyForm.announcement_enabled = Boolean(saved.announcement_enabled)
+      policyForm.announcement_title = String(saved.announcement_title ?? '')
+      policyForm.announcement_markdown = String(saved.announcement_markdown ?? '')
     }
+    showAnnouncementModal.value = false
     notifySuccess(t('agentPricing.messages.policySaved'))
   } catch (err) {
     reportError(err)
@@ -265,9 +303,40 @@ const productComboboxRef = ref<InstanceType<typeof ProductSearchCombobox> | null
 const matrixLoading = ref(false)
 const savingMatrix = ref(false)
 const savingExposure = ref(false)
+interface SkuPolicyDraft {
+  agent_display_name: string
+  stock_policy: 'hide_allow_backorder' | 'show_strict_cap'
+  redemption_url_override: string
+}
+
 const matrix = ref<ProductAgentMatrixView | null>(null)
 const cellDrafts = reactive<Record<string, MatrixCellDraft>>({})
+const skuPolicyDrafts = reactive<Record<number, SkuPolicyDraft>>({})
 const dirtyKeys = ref<Set<string>>(new Set())
+const dirtySkuPolicyIds = ref<Set<number>>(new Set())
+
+const totalDirtyCount = computed(() => dirtyKeys.value.size + dirtySkuPolicyIds.value.size)
+
+const getSkuPolicyDraft = (row: ProductAgentSKUMatrixRow): SkuPolicyDraft => {
+  const sid = row.local_sku.id
+  if (!skuPolicyDrafts[sid]) {
+    skuPolicyDrafts[sid] = {
+      agent_display_name: String(row.local_sku.agent_display_name ?? ''),
+      stock_policy:
+        row.local_sku.agent_stock_policy === 'show_strict_cap'
+          ? 'show_strict_cap'
+          : 'hide_allow_backorder',
+      redemption_url_override: String(row.local_sku.redemption_url_override ?? ''),
+    }
+  }
+  return skuPolicyDrafts[sid]
+}
+
+const markSkuPolicyDirty = (skuId: number) => {
+  const next = new Set(dirtySkuPolicyIds.value)
+  next.add(skuId)
+  dirtySkuPolicyIds.value = next
+}
 
 const quickFill = reactive({
   targetTierId: '__first__',
@@ -298,10 +367,20 @@ const applyRounding = (val: number, mode: RoundingMode): number => {
 
 const hydrateDraftsFromMatrix = (data: ProductAgentMatrixView | null) => {
   Object.keys(cellDrafts).forEach((k) => delete cellDrafts[k])
+  Object.keys(skuPolicyDrafts).forEach((k) => delete skuPolicyDrafts[Number(k)])
   dirtyKeys.value = new Set()
+  dirtySkuPolicyIds.value = new Set()
   if (!data) return
   const tierList = data.tiers?.length ? data.tiers : sortedTiers.value
   for (const row of data.items || []) {
+    skuPolicyDrafts[row.local_sku.id] = {
+      agent_display_name: String(row.local_sku.agent_display_name ?? ''),
+      stock_policy:
+        row.local_sku.agent_stock_policy === 'show_strict_cap'
+          ? 'show_strict_cap'
+          : 'hide_allow_backorder',
+      redemption_url_override: String(row.local_sku.redemption_url_override ?? ''),
+    }
     const savedByTier = new Map<number, (typeof row.tier_prices)[number]>()
     ;(row.tier_prices || []).forEach((tp) => savedByTier.set(tp.agent_tier_id, tp))
     for (const tier of tierList) {
@@ -489,6 +568,16 @@ const handleSaveMatrix = async () => {
   for (const row of matrix.value.items) {
     for (const tier of sortedTiers.value) {
       const draft = getDraft(row.local_sku.id, tier.id)
+      const preview = previewCellMetrics(row, tier)
+      if (preview.belowCost) {
+        notifyError(
+          t('agentPricing.messages.belowCostBlocked', {
+            sku: formatSkuSpec(row),
+            tier: getLocalizedText(tier.name),
+          }),
+        )
+        return
+      }
       if (draft.mode === 'inherit') {
         if (draft.hadSavedRecord) {
           clears.push({
@@ -534,8 +623,28 @@ const handleSaveMatrix = async () => {
     }
   }
 
+  const skuPoliciesPayload: SKUAgentExposureItemPayload[] = []
+  if (dirtySkuPolicyIds.value.size > 0) {
+    for (const row of matrix.value.items) {
+      if (!dirtySkuPolicyIds.value.has(row.local_sku.id)) continue
+      const pDraft = getSkuPolicyDraft(row)
+      skuPoliciesPayload.push({
+        sku_id: row.local_sku.id,
+        upstream_enabled: row.local_sku.upstream_enabled !== false,
+        agent_display_name: pDraft.agent_display_name.trim(),
+        stock_policy: pDraft.stock_policy,
+        redemption_url_override: pDraft.redemption_url_override.trim(),
+      })
+    }
+  }
+
   savingMatrix.value = true
   try {
+    if (skuPoliciesPayload.length > 0) {
+      await adminAPI.setProductAgentExposure(matrix.value.product.id, {
+        sku_policies: skuPoliciesPayload,
+      })
+    }
     await adminAPI.saveProductAgentPrices(matrix.value.product.id, { items, clears })
     notifySuccess(t('agentPricing.messages.matrixSaved'))
     await fetchMatrix(matrix.value.product.id)
@@ -1028,6 +1137,52 @@ const savingIPModal = ref(false)
 const editingIPCred = ref<AgentOpsLedgerRow | null>(null)
 const editingIPText = ref('')
 
+// Modal 6: MTO 超额直采单 · 一键直发并录成本
+const showMtoModal = ref(false)
+const mtoSubmitting = ref(false)
+const activeMtoOrder = ref<AgentOpsPendingManualSignal | null>(null)
+const mtoForm = reactive({
+  unit_cost: '',
+  payload: '',
+})
+
+const mtoPayloadLineCount = computed(() =>
+  mtoForm.payload
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean).length,
+)
+
+const openMtoDeliverModal = (mo: AgentOpsPendingManualSignal) => {
+  activeMtoOrder.value = mo
+  mtoForm.unit_cost = ''
+  mtoForm.payload = ''
+  showMtoModal.value = true
+}
+
+const submitMtoDeliver = async () => {
+  if (!activeMtoOrder.value) return
+  if (mtoPayloadLineCount.value === 0) {
+    notifyError(t('agentPricing.messages.mtoPayloadRequired'))
+    return
+  }
+  const unitCost = Math.max(0, Number(mtoForm.unit_cost) || 0)
+  mtoSubmitting.value = true
+  try {
+    await adminAPI.deliverMTOOrder(activeMtoOrder.value.order_id, {
+      payload: mtoForm.payload.trim(),
+      unit_cost: unitCost,
+    })
+    notifySuccess(t('agentPricing.messages.mtoDelivered'))
+    showMtoModal.value = false
+    await fetchAgentOperations()
+  } catch (err) {
+    reportError(err)
+  } finally {
+    mtoSubmitting.value = false
+  }
+}
+
 const openIPWhitelistModal = (cred: AgentOpsLedgerRow) => {
   editingIPCred.value = cred
   editingIPText.value = Array.isArray(cred.ip_whitelist) ? cred.ip_whitelist.join('\n') : ''
@@ -1139,6 +1294,46 @@ onMounted(async () => {
             <p class="text-[11px] text-muted-foreground">
               {{ t('agentPricing.policyCard.docUrlHint') }}
             </p>
+          </div>
+          <div class="space-y-1.5">
+            <Label class="text-xs">{{ t('agentPricing.policyCard.redemptionUrlLabel') }}</Label>
+            <Input
+              v-model="policyForm.default_redemption_url"
+              type="url"
+              :placeholder="t('agentPricing.policyCard.redemptionUrlPlaceholder')"
+              class="h-9 font-mono text-xs"
+            />
+            <p class="text-[11px] text-muted-foreground">
+              {{ t('agentPricing.policyCard.redemptionUrlHint') }}
+            </p>
+          </div>
+          <div class="space-y-1.5 flex flex-col justify-between">
+            <div class="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2">
+              <div class="min-w-0">
+                <div class="text-xs font-medium">{{ t('agentPricing.policyCard.workspaceEnabledLabel') }}</div>
+                <div class="text-[11px] text-muted-foreground truncate">
+                  {{ t('agentPricing.policyCard.workspaceEnabledHint') }}
+                </div>
+              </div>
+              <Switch v-model="policyForm.agent_workspace_enabled" />
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="w-full h-8 text-xs justify-between"
+                @click="showAnnouncementModal = true"
+              >
+                <span class="inline-flex items-center gap-1.5">
+                  <Bell class="h-3.5 w-3.5 text-amber-500" />
+                  {{ t('agentPricing.policyCard.announcementBtn') }}
+                </span>
+                <Badge v-if="policyForm.announcement_enabled" variant="secondary" class="text-[10px] px-1.5 py-0">
+                  {{ t('agentPricing.policyCard.announcementActiveBadge') }}
+                </Badge>
+              </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -1417,6 +1612,44 @@ onMounted(async () => {
                     }}
                   </Badge>
                 </div>
+
+                <!-- 工作台标准简称 & 双轨库存策略 -->
+                <div class="pt-1.5 border-t border-dashed space-y-1.5">
+                  <Input
+                    v-model="getSkuPolicyDraft(row).agent_display_name"
+                    class="h-7 text-xs px-2"
+                    :placeholder="t('agentPricing.matrix.agentDisplayNamePlaceholder')"
+                    @update:model-value="() => markSkuPolicyDirty(row.local_sku.id)"
+                  />
+                  <Select
+                    :model-value="getSkuPolicyDraft(row).stock_policy"
+                    @update:model-value="
+                      (v) => {
+                        getSkuPolicyDraft(row).stock_policy =
+                          v === 'show_strict_cap' ? 'show_strict_cap' : 'hide_allow_backorder'
+                        markSkuPolicyDirty(row.local_sku.id)
+                      }
+                    "
+                  >
+                    <SelectTrigger class="h-7 text-[11px] px-2">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="hide_allow_backorder">
+                        {{ t('agentPricing.matrix.stockPolicyBackorder') }}
+                      </SelectItem>
+                      <SelectItem value="show_strict_cap">
+                        {{ t('agentPricing.matrix.stockPolicyStrictCap') }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    v-model="getSkuPolicyDraft(row).redemption_url_override"
+                    class="h-7 text-[11px] font-mono px-2"
+                    :placeholder="t('agentPricing.matrix.redemptionUrlOverridePlaceholder')"
+                    @update:model-value="() => markSkuPolicyDirty(row.local_sku.id)"
+                  />
+                </div>
               </td>
 
               <!-- Col 2: Effective Cost & Retail Price -->
@@ -1601,11 +1834,11 @@ onMounted(async () => {
         class="p-4 border-t bg-muted/20 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
       >
         <div class="text-xs text-muted-foreground flex items-center gap-2">
-          <CheckCircle2 v-if="dirtyKeys.size === 0" class="h-4 w-4 text-emerald-600" />
+          <CheckCircle2 v-if="totalDirtyCount === 0" class="h-4 w-4 text-emerald-600" />
           <span>
             {{
-              dirtyKeys.size > 0
-                ? t('agentPricing.matrix.unsavedChanges', { count: dirtyKeys.size })
+              totalDirtyCount > 0
+                ? t('agentPricing.matrix.unsavedChanges', { count: totalDirtyCount })
                 : t('agentPricing.matrix.allSynced')
             }}
           </span>
@@ -1614,7 +1847,7 @@ onMounted(async () => {
           <Button
             variant="outline"
             size="sm"
-            :disabled="dirtyKeys.size === 0 || savingMatrix"
+            :disabled="totalDirtyCount === 0 || savingMatrix"
             @click="hydrateDraftsFromMatrix(matrix)"
           >
             <RotateCcw class="h-3.5 w-3.5 mr-1" />
@@ -1870,17 +2103,38 @@ onMounted(async () => {
                   </a>
                 </div>
                 <div
-                  v-for="mo in (opsOverview?.signals?.pending_manual_orders || []).slice(0, 3)"
+                  v-for="mo in (opsOverview?.signals?.pending_manual_orders || []).slice(0, 5)"
                   :key="mo.order_id"
-                  class="flex items-center justify-between gap-2 text-[11px]"
+                  class="flex items-center justify-between gap-2 text-[11px] py-0.5"
                 >
-                  <a
-                    :href="orderDetailLink(mo.order_id)"
-                    class="truncate hover:underline text-foreground font-mono"
-                  >
-                    {{ mo.order_no }} · {{ formatProductSpecLabel(mo.product_title, mo.spec_values) }}
-                  </a>
-                  <span class="font-mono text-muted-foreground shrink-0">¥{{ mo.amount }}</span>
+                  <div class="min-w-0 flex items-center gap-1.5">
+                    <Badge
+                      v-if="mo.is_mto_backorder"
+                      variant="secondary"
+                      class="text-[10px] px-1.5 py-0 shrink-0 border-sky-500/30 text-sky-700 dark:text-sky-300"
+                    >
+                      {{ t('agentPricing.ops.mtoBadge') }}
+                    </Badge>
+                    <a
+                      :href="orderDetailLink(mo.order_id)"
+                      class="truncate hover:underline text-foreground font-mono"
+                    >
+                      {{ mo.order_no }} · {{ formatProductSpecLabel(mo.product_title, mo.spec_values) }}
+                      <template v-if="mo.quantity">×{{ mo.quantity }}</template>
+                    </a>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="font-mono text-muted-foreground">¥{{ mo.amount }}</span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      class="h-6 px-2 text-[11px]"
+                      @click="openMtoDeliverModal(mo)"
+                    >
+                      <PackageCheck class="h-3 w-3 mr-1" />
+                      {{ t('agentPricing.ops.mtoDeliverBtn') }}
+                    </Button>
+                  </div>
                 </div>
               </div>
 
@@ -2637,6 +2891,118 @@ onMounted(async () => {
             <Button variant="outline" size="sm" @click="showIPModal = false">{{ t('admin.common.cancel') }}</Button>
             <Button size="sm" :disabled="savingIPModal" @click="submitIPWhitelistModal">
               {{ t('apiCredentials.ipWhitelist.save') }}
+            </Button>
+          </div>
+        </div>
+      </DialogScrollContent>
+    </Dialog>
+
+    <!-- Modal 4B: 代理工作台公告配置 (Markdown + XSS Preview) -->
+    <Dialog v-model:open="showAnnouncementModal">
+      <DialogScrollContent class="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{{ t('agentPricing.policyCard.announcementModalTitle') }}</DialogTitle>
+        </DialogHeader>
+        <div class="space-y-4 text-xs">
+          <p class="text-muted-foreground">{{ t('agentPricing.policyCard.announcementModalDesc') }}</p>
+          <div class="flex items-center justify-between rounded-lg border bg-muted/20 px-3.5 py-2.5">
+            <span class="font-medium text-foreground">{{ t('agentPricing.policyCard.announcementEnableSwitch') }}</span>
+            <Switch v-model="policyForm.announcement_enabled" />
+          </div>
+          <div class="space-y-1.5">
+            <Label class="text-xs">{{ t('agentPricing.policyCard.announcementTitleLabel') }}</Label>
+            <Input
+              v-model="policyForm.announcement_title"
+              :placeholder="t('agentPricing.policyCard.announcementTitlePlaceholder')"
+            />
+          </div>
+          <div class="space-y-1.5">
+            <Label class="text-xs">{{ t('agentPricing.policyCard.announcementMarkdownLabel') }}</Label>
+            <Textarea
+              v-model="policyForm.announcement_markdown"
+              rows="6"
+              class="font-mono text-xs"
+              :placeholder="t('agentPricing.policyCard.announcementMarkdownPlaceholder')"
+            />
+          </div>
+          <div v-if="renderedAnnouncementHtml" class="space-y-1.5">
+            <Label class="text-xs text-muted-foreground">{{ t('agentPricing.policyCard.announcementPreviewLabel') }}</Label>
+            <div
+              class="rounded-lg border bg-muted/20 p-3.5 prose prose-sm dark:prose-invert max-w-none text-xs leading-relaxed"
+              v-html="renderedAnnouncementHtml"
+            />
+          </div>
+          <div class="flex justify-end gap-2 pt-1">
+            <Button variant="outline" size="sm" @click="showAnnouncementModal = false">
+              {{ t('admin.common.cancel') }}
+            </Button>
+            <Button size="sm" :disabled="policySaving" @click="handleSavePolicy">
+              <Save class="h-3.5 w-3.5 mr-1" />
+              {{ t('agentPricing.policyCard.save') }}
+            </Button>
+          </div>
+        </div>
+      </DialogScrollContent>
+    </Dialog>
+
+    <!-- Modal 4C: 代理超额直采单 (MTO) · 一键直发并录成本 -->
+    <Dialog v-model:open="showMtoModal">
+      <DialogScrollContent class="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{{ t('agentPricing.ops.mtoModalTitle') }}</DialogTitle>
+        </DialogHeader>
+        <div v-if="activeMtoOrder" class="space-y-4 text-xs">
+          <p class="text-muted-foreground">{{ t('agentPricing.ops.mtoModalDesc') }}</p>
+          <div class="rounded-lg border bg-muted/20 p-3 space-y-1 font-mono">
+            <div class="font-semibold text-foreground">
+              {{
+                t('agentPricing.ops.mtoOrderMeta', {
+                  orderNo: activeMtoOrder.order_no,
+                  qty: activeMtoOrder.quantity ?? 1,
+                  amount: activeMtoOrder.amount,
+                })
+              }}
+            </div>
+            <div class="text-muted-foreground">
+              {{ formatProductSpecLabel(activeMtoOrder.product_title, activeMtoOrder.spec_values) }} ·
+              {{ activeMtoOrder.agent_email }}
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <Label class="text-xs">{{ t('agentPricing.ops.mtoUnitCostLabel') }}</Label>
+            <Input
+              v-model="mtoForm.unit_cost"
+              type="number"
+              step="0.01"
+              min="0"
+              class="font-mono"
+              placeholder="0.00"
+            />
+            <p class="text-[11px] text-muted-foreground">{{ t('agentPricing.ops.mtoUnitCostHint') }}</p>
+          </div>
+          <div class="space-y-1.5">
+            <Label class="text-xs">
+              {{
+                t('agentPricing.ops.mtoPayloadLabel', {
+                  current: mtoPayloadLineCount,
+                  expected: activeMtoOrder.quantity ?? 1,
+                })
+              }}
+            </Label>
+            <Textarea
+              v-model="mtoForm.payload"
+              rows="8"
+              class="font-mono text-xs"
+              :placeholder="t('agentPricing.ops.mtoPayloadPlaceholder')"
+            />
+          </div>
+          <div class="flex justify-end gap-2 pt-1">
+            <Button variant="outline" size="sm" @click="showMtoModal = false">
+              {{ t('admin.common.cancel') }}
+            </Button>
+            <Button size="sm" :disabled="mtoSubmitting" @click="submitMtoDeliver">
+              <PackageCheck class="h-3.5 w-3.5 mr-1" />
+              {{ t('agentPricing.ops.mtoSubmitBtn') }}
             </Button>
           </div>
         </div>

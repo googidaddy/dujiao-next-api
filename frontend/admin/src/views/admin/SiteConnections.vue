@@ -422,7 +422,15 @@ onMounted(() => {
             </TableCell>
             <TableCell class="min-w-[160px] px-6 py-4 font-medium text-foreground break-words">{{ conn.name }}</TableCell>
             <TableCell class="min-w-[200px] px-6 py-4 text-xs text-muted-foreground font-mono break-all">{{ conn.base_url }}</TableCell>
-            <TableCell class="min-w-[80px] px-6 py-4 text-xs text-muted-foreground break-words">{{ conn.protocol === 'dujiao-next' ? t('siteConnections.standardProtocol') : conn.protocol }}</TableCell>
+            <TableCell class="min-w-[80px] px-6 py-4 text-xs text-muted-foreground break-words">
+              {{
+                conn.protocol === 'dujiao-next'
+                  ? t('siteConnections.standardProtocol')
+                  : conn.protocol === 'ogp'
+                    ? 'OGP (Bearer)'
+                    : conn.protocol
+              }}
+            </TableCell>
             <TableCell class="min-w-[80px] px-6 py-4 text-xs text-muted-foreground">
               <span v-if="conn.price_markup_percent && Number(conn.price_markup_percent) !== 0" class="inline-flex rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs text-blue-700">
                 +{{ conn.price_markup_percent }}%
@@ -514,6 +522,7 @@ onMounted(() => {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="dujiao-next">{{ t('siteConnections.standardProtocol') }}</SelectItem>
+                  <SelectItem value="ogp">OGP Bearer Gateway (ogp)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

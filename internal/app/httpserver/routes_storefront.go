@@ -4,6 +4,7 @@ import (
 	"github.com/dujiao-next/internal/app/container"
 	"github.com/dujiao-next/internal/app/httpserver/middleware"
 	affiliatebootstrap "github.com/dujiao-next/internal/bootstrap/affiliate"
+	agentworkspacewiring "github.com/dujiao-next/internal/bootstrap/agentworkspace"
 	"github.com/dujiao-next/internal/config"
 	affiliatetransport "github.com/dujiao-next/internal/modules/affiliate/transport/http"
 	apicredentialtransport "github.com/dujiao-next/internal/modules/apicredential/transport/http"
@@ -21,6 +22,7 @@ import (
 	paymentcallbacktransport "github.com/dujiao-next/internal/modules/payment/transport/http/callback"
 	resellertransport "github.com/dujiao-next/internal/modules/reseller/transport/http/user"
 	publicconfigtransport "github.com/dujiao-next/internal/modules/settings/transport/http/public"
+	supplypooltransport "github.com/dujiao-next/internal/modules/supplypool/transport/http"
 	wallettransport "github.com/dujiao-next/internal/modules/wallet/transport/http"
 
 	"github.com/gin-gonic/gin"
@@ -171,8 +173,9 @@ func registerStorefrontRoutes(
 			resellertransport.RegisterUserOrderRoutes(resellerConsole, userResellerOrderHandler)
 		}
 
-		// API 对接权限（用户中心）
+		// API 对接权限与隐身代理工作台（用户中心）
 		apicredentialtransport.RegisterUserRoutes(user, userApiCredentialHandler)
+		supplypooltransport.RegisterUserAgentRoutes(user, agentworkspacewiring.NewHandler(c))
 	}
 }
 

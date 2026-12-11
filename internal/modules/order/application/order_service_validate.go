@@ -266,7 +266,10 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			return nil, ErrFulfillmentInvalid
 		}
 		pooledSKU := false
-		if s.supplyPoolService != nil {
+		if input.SkipAutoStockReserve {
+			// MTO 超额直采模式：0 锁本地现货（保留给零售原价散客），订单项切换为 manual 整单待配货直发
+			fulfillmentType = constants.FulfillmentTypeManual
+		} else if s.supplyPoolService != nil {
 			isPooled, poolErr := s.supplyPoolService.CheckOrderEligibility(context.Background(), sku.ID, item.Quantity, unitPriceAmount)
 			if poolErr != nil {
 				if errors.Is(poolErr, supplypoolcontract.ErrStockInsufficient) {
@@ -279,7 +282,8 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 				fulfillmentType = constants.FulfillmentTypeUpstream
 			}
 		}
-		if fulfillmentType == constants.FulfillmentTypeManual &&
+		if !input.SkipAutoStockReserve &&
+			fulfillmentType == constants.FulfillmentTypeManual &&
 			productdomain.ShouldEnforceManualSKUStock(product, sku) &&
 			productdomain.ManualSKUAvailable(sku) < item.Quantity {
 			return nil, ErrManualStockInsufficient
@@ -300,7 +304,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 
 		manualSchemaSnapshot := jsonmap.JSON{}
 		manualSubmission := jsonmap.JSON{}
-		if !input.SkipManualFormCheck && (fulfillmentType == constants.FulfillmentTypeManual ||
+		if !input.SkipManualFormCheck && !input.SkipAutoStockReserve && (fulfillmentType == constants.FulfillmentTypeManual ||
 			(fulfillmentType == constants.FulfillmentTypeUpstream && len(product.ManualFormSchemaJSON) > 0)) {
 			submission := resolveManualFormSubmission(manualFormData, product.ID, sku.ID)
 			normalizedSchema, normalizedSubmission, err := manualform.ValidateAndNormalize(product.ManualFormSchemaJSON, submission)
@@ -340,6 +344,9 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			}
 			if agentPriceSource != "" {
 				skuSnapshot["agent_price_source"] = agentPriceSource
+			}
+			if input.SkipAutoStockReserve {
+				skuSnapshot["agent_mto_backorder"] = true
 			}
 		}
 
@@ -391,7 +398,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 	discountAmount := decimal.Zero
 	var appliedCoupon *coupondomain.Coupon
 	couponCode := strings.TrimSpace(input.CouponCode)
-	if !resellerOrder && couponCode != "" {
+	if !resellerOrder && !input.IsUpstreamAPIOrder && couponCode != "" {
 		couponService := couponapp.NewService(s.couponRepo, s.couponUsageRepo)
 		couponItems := make([]couponcontract.EligibilityItem, 0, len(orderItems))
 		for _, item := range orderItems {

@@ -25,6 +25,7 @@ var (
 	ErrInvalidInput          = errors.New("invalid supply pool input")
 	ErrAgentTierNotFound     = errors.New("agent tier not found")
 	ErrAgentTierSlugExists   = errors.New("agent tier slug already exists")
+	ErrAgentPriceBelowCost   = errors.New("agent tier price is below effective cost floor")
 )
 
 // StockSnapshot 单个本地 SKU 的池化库存视图。
@@ -89,6 +90,19 @@ type Repository interface {
 	BatchUpsertAgentTierPrices(items []supplypooldomain.AgentTierPrice) error
 	DeleteAgentTierPrice(tierID, skuID uint) error
 	DeleteAgentTierPricesByTier(tierID uint) error
+
+	GetAgentSKUPolicy(skuID uint) (*supplypooldomain.AgentSKUPolicy, error)
+	ListAgentSKUPoliciesByProduct(productID uint) (map[uint]supplypooldomain.AgentSKUPolicy, error)
+	ListAgentSKUPoliciesBySKUIDs(skuIDs []uint) (map[uint]supplypooldomain.AgentSKUPolicy, error)
+	BatchUpsertAgentSKUPolicies(productID uint, items []supplypooldomain.AgentSKUPolicy) error
+
+	UpsertCardBatchCost(item *supplypooldomain.CardBatchCost) error
+	GetCardBatchCost(batchID uint) (*supplypooldomain.CardBatchCost, error)
+	ListCardBatchCosts(batchIDs []uint) (map[uint]supplypooldomain.CardBatchCost, error)
+
+	UpsertOrderCostSnapshot(snap *supplypooldomain.OrderCostSnapshot) error
+	GetOrderCostSnapshot(orderID uint) (*supplypooldomain.OrderCostSnapshot, error)
+	ListOrderCostSnapshots(orderIDs []uint) (map[uint]supplypooldomain.OrderCostSnapshot, error)
 }
 
 // ConnectionInfo 上游连接轻量信息。
@@ -122,16 +136,97 @@ type LocalProductView struct {
 }
 
 type LocalSKUView struct {
-	ID                 uint         `json:"id"`
-	ProductID          uint         `json:"product_id"`
-	SKUCode            string       `json:"sku_code"`
-	SpecValuesJSON     jsonmap.JSON `json:"spec_values"`
-	PriceAmount        money.Amount `json:"price_amount"`
-	CostPriceAmount    money.Amount `json:"cost_price_amount"`
-	UpstreamEnabled    bool         `json:"upstream_enabled"`
-	IsActive           bool         `json:"is_active"`
-	AutoStockAvailable int64        `json:"auto_stock_available"`
-	ManualStockTotal   int          `json:"manual_stock_total"`
+	ID                    uint         `json:"id"`
+	ProductID             uint         `json:"product_id"`
+	SKUCode               string       `json:"sku_code"`
+	SpecValuesJSON        jsonmap.JSON `json:"spec_values"`
+	PriceAmount           money.Amount `json:"price_amount"`
+	CostPriceAmount       money.Amount `json:"cost_price_amount"`
+	UpstreamEnabled       bool         `json:"upstream_enabled"`
+	IsActive              bool         `json:"is_active"`
+	AutoStockAvailable    int64        `json:"auto_stock_available"`
+	ManualStockTotal      int          `json:"manual_stock_total"`
+	AgentDisplayName      string       `json:"agent_display_name"`
+	AgentStockPolicy      string       `json:"agent_stock_policy"`
+	RedemptionURLOverride string       `json:"redemption_url_override"`
+}
+
+// SKUAgentExposureItem 单个 SKU 的代理暴露开关、简称与库存策略输入。
+type SKUAgentExposureItem struct {
+	SKUID                 uint   `json:"sku_id"`
+	UpstreamEnabled       *bool  `json:"upstream_enabled,omitempty"`
+	AgentDisplayName      string `json:"agent_display_name"`
+	StockPolicy           string `json:"stock_policy"`
+	RedemptionURLOverride string `json:"redemption_url_override"`
+}
+
+// AgentWorkspaceSKUItem 暴露给已解锁代理工作台的商品/SKU 只读条目（零成本字段、隐藏库存款零库存字段）。
+type AgentWorkspaceSKUItem struct {
+	ProductID       uint         `json:"product_id"`
+	SKUID           uint         `json:"sku_id"`
+	SKUCode         string       `json:"sku_code"`
+	CategoryName    string       `json:"category_name"`
+	DisplayName     string       `json:"display_name"`
+	RetailTitle     jsonmap.JSON `json:"retail_title"`
+	SpecValues      jsonmap.JSON `json:"spec_values"`
+	RetailPrice     string       `json:"retail_price"`
+	AgentUnitPrice  string       `json:"agent_unit_price"`
+	Currency        string       `json:"currency"`
+	StockPolicy     string       `json:"stock_policy"`
+	VisibleStock    *int64       `json:"visible_stock,omitempty"`
+	InStock         bool         `json:"in_stock"`
+	FulfillmentType string       `json:"fulfillment_type"`
+	HasManualForm   bool         `json:"has_manual_form"`
+	RedemptionURL   string       `json:"redemption_url"`
+	SortOrder       int          `json:"sort_order"`
+}
+
+// AgentWorkspaceBatchSummary 代理工作台「我的卡密 / 批次」与最近购买记录行。
+type AgentWorkspaceBatchSummary struct {
+	OrderID        uint       `json:"order_id"`
+	OrderNo        string     `json:"order_no"`
+	ProductID      uint       `json:"product_id"`
+	SKUID          uint       `json:"sku_id"`
+	DisplayName    string     `json:"display_name"`
+	Quantity       int        `json:"quantity"`
+	UnitPrice      string     `json:"unit_price"`
+	TotalAmount    string     `json:"total_amount"`
+	RefundedAmount string     `json:"refunded_amount"`
+	Currency       string     `json:"currency"`
+	Status         string     `json:"status"`      // delivered | processing | refunded | canceled
+	StatusText     string     `json:"status_text"` // "已出卡" | "正在处理发货..." | "已退款" | "已取消"
+	RedemptionURL  string     `json:"redemption_url"`
+	DeliveredCount int        `json:"delivered_count"`
+	PureCodes      []string   `json:"pure_codes,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	PaidAt         *time.Time `json:"paid_at,omitempty"`
+}
+
+// AgentWorkspaceRechargeRow 代理工作台「钱包余额充值 -> 充值记录」行。
+type AgentWorkspaceRechargeRow struct {
+	RechargeNo     string     `json:"recharge_no"`
+	Amount         string     `json:"amount"`
+	PayableAmount  string     `json:"payable_amount"`
+	FeeAmount      string     `json:"fee_amount"`
+	RefundedAmount string     `json:"refunded_amount"`
+	Currency       string     `json:"currency"`
+	Status         string     `json:"status"`
+	CreatedAt      time.Time  `json:"created_at"`
+	PaidAt         *time.Time `json:"paid_at,omitempty"`
+}
+
+// AgentWorkspaceTxnRow 代理工作台「代理账本」钱包流水行。
+type AgentWorkspaceTxnRow struct {
+	ID            uint      `json:"id"`
+	Type          string    `json:"type"`
+	Direction     string    `json:"direction"`
+	Amount        string    `json:"amount"`
+	BalanceBefore string    `json:"balance_before"`
+	BalanceAfter  string    `json:"balance_after"`
+	Currency      string    `json:"currency"`
+	Reference     string    `json:"reference"`
+	Remark        string    `json:"remark"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // CatalogBridge 提供对本地商品/SKU 价格读取与写回能力（绝不触碰规格名与上下架）。
@@ -144,6 +239,14 @@ type CatalogBridge interface {
 	RecalcProductMinPrice(productID uint) error
 	SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool) error
 	BatchSetProductsUpstreamEnabled(productIDs []uint, enabled bool) (int64, error)
+	ListOpenProductsForAgentWorkspace() ([]LocalProductView, map[uint]string, error)
+	ListAgentWorkspaceBatches(userID uint, page, pageSize int, includeCodes bool) ([]AgentWorkspaceBatchSummary, int64, int, error)
+	GetAgentWorkspaceBatchDetail(userID uint, orderNo string) (*AgentWorkspaceBatchSummary, error)
+	ListAgentWorkspaceRecharges(userID uint, page, pageSize int) ([]AgentWorkspaceRechargeRow, int64, error)
+	ListAgentWorkspaceTransactions(userID uint, page, pageSize int) ([]AgentWorkspaceTxnRow, int64, error)
+	RecordOrderCostFromFulfillment(rootOrLeafOrderID uint, orderSource string, tierID uint, tierName string, backorderPending bool) error
+	DeliverMTOOrderWithCost(orderID uint, adminID uint, rawPayload string, unitCost *decimal.Decimal) error
+	RecalculateSnapshotsForBatch(batchID uint, unitCost decimal.Decimal, confirmed bool) (int, error)
 }
 
 // LocalOrderSnapshot 供货池派单所需的本地叶子订单快照。
@@ -398,15 +501,17 @@ type AgentOpsLowBalanceSignal struct {
 }
 
 type AgentOpsPendingManualSignal struct {
-	OrderID      uint         `json:"order_id"`
-	OrderNo      string       `json:"order_no"`
-	CredentialID uint         `json:"credential_id"`
-	UserID       uint         `json:"user_id"`
-	AgentEmail   string       `json:"agent_email"`
-	ProductTitle jsonmap.JSON `json:"product_title"`
-	SpecValues   jsonmap.JSON `json:"spec_values"`
-	Amount       string       `json:"amount"`
-	PaidAt       *time.Time   `json:"paid_at,omitempty"`
+	OrderID        uint         `json:"order_id"`
+	OrderNo        string       `json:"order_no"`
+	CredentialID   uint         `json:"credential_id"`
+	UserID         uint         `json:"user_id"`
+	AgentEmail     string       `json:"agent_email"`
+	ProductTitle   jsonmap.JSON `json:"product_title"`
+	SpecValues     jsonmap.JSON `json:"spec_values"`
+	Quantity       int          `json:"quantity"`
+	IsMTOBackorder bool         `json:"is_mto_backorder"`
+	Amount         string       `json:"amount"`
+	PaidAt         *time.Time   `json:"paid_at,omitempty"`
 }
 
 type AgentOpsNearUpgradeSignal struct {

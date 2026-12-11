@@ -1,6 +1,7 @@
 package application
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -291,6 +292,10 @@ func (s *Service) BatchSaveAgentTierPrices(
 		if computed.LessThanOrEqual(decimal.Zero) {
 			continue
 		}
+		// 成本底线防倒挂守卫：若基准成本 > 0 且后台配置的代理结算单价低于成本，直接拦截防误填低价被刷穿
+		if supplypooldomain.IsBelowCostFloor(computed, baseCost) {
+			return 0, fmt.Errorf("%w: SKU #%d 代理价 %s 低于有效成本 %s", supplypoolcontract.ErrAgentPriceBelowCost, sku.ID, computed.StringFixed(2), baseCost.StringFixed(2))
+		}
 		toUpsert = append(toUpsert, supplypooldomain.AgentTierPrice{
 			AgentTierID:   in.AgentTierID,
 			ProductID:     productID,
@@ -313,9 +318,35 @@ func (s *Service) BatchSaveAgentTierPrices(
 	return len(toUpsert), nil
 }
 
-func (s *Service) SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool) error {
+func (s *Service) SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool, skuPolicies []supplypoolcontract.SKUAgentExposureItem) error {
 	if s == nil || s.catalog == nil {
 		return supplypoolcontract.ErrInvalidInput
+	}
+	if len(skuPolicies) > 0 {
+		if skuEnabled == nil {
+			skuEnabled = make(map[uint]bool, len(skuPolicies))
+		}
+		extItems := make([]supplypooldomain.AgentSKUPolicy, 0, len(skuPolicies))
+		for _, it := range skuPolicies {
+			if it.SKUID == 0 {
+				continue
+			}
+			if it.UpstreamEnabled != nil {
+				skuEnabled[it.SKUID] = *it.UpstreamEnabled
+			}
+			extItems = append(extItems, supplypooldomain.AgentSKUPolicy{
+				ProductID:             productID,
+				SKUID:                 it.SKUID,
+				AgentDisplayName:      it.AgentDisplayName,
+				StockPolicy:           it.StockPolicy,
+				RedemptionURLOverride: it.RedemptionURLOverride,
+			})
+		}
+		if s.repo != nil && len(extItems) > 0 {
+			if err := s.repo.BatchUpsertAgentSKUPolicies(productID, extItems); err != nil {
+				return err
+			}
+		}
 	}
 	return s.catalog.SetProductUpstreamExposure(productID, productEnabled, skuEnabled)
 }
@@ -432,10 +463,41 @@ func (s *Service) ResolveAgentOrderPrice(
 	}
 
 	unitPrice, _, hitSource := supplypooldomain.ResolveAgentUnitPrice(basePrice, matchedTier, tierPrice, userExclusivePrice, hasUserExclusive)
+	// 线上实时成本底线防倒挂守卫：若上游或本地基准成本突涨超过代理价，抬升至有效成本底线（不超过原零售价时按成本保底）
+	if skuID > 0 {
+		effCost := s.resolveSKUEffectiveCost(skuID)
+		if supplypooldomain.IsBelowCostFloor(unitPrice, effCost) {
+			floor := effCost.Round(2)
+			if floor.GreaterThan(basePrice.Round(2)) && basePrice.IsPositive() {
+				floor = basePrice.Round(2)
+			}
+			unitPrice = floor
+			hitSource = "cost_floor_guard"
+		}
+	}
 	if matchedTier != nil {
 		return unitPrice, matchedTier.ID, pickPrimaryLangText(matchedTier.NameJSON), hitSource
 	}
 	return unitPrice, 0, "", hitSource
+}
+
+func (s *Service) resolveSKUEffectiveCost(skuID uint) decimal.Decimal {
+	if s == nil || skuID == 0 {
+		return decimal.Zero
+	}
+	if s.repo != nil {
+		if pol, err := s.repo.GetPoolSKUByLocalSKUID(skuID); err == nil && pol != nil && pol.Enabled && len(pol.Sources) > 0 {
+			if anchor := supplypooldomain.SelectAnchorSource(pol.Sources, time.Now()); anchor != nil && anchor.EffectiveCost.Decimal.IsPositive() {
+				return anchor.EffectiveCost.Decimal
+			}
+		}
+	}
+	if s.catalog != nil {
+		if sku, err := s.catalog.GetSKUByID(skuID); err == nil && sku != nil && sku.CostPriceAmount.Decimal.IsPositive() {
+			return sku.CostPriceAmount.Decimal
+		}
+	}
+	return decimal.Zero
 }
 
 func (s *Service) ListOrderTraceSummaries(orderIDs []uint) (map[uint]supplypoolcontract.OrderTraceSummary, error) {
@@ -492,17 +554,23 @@ func (s *Service) GetApiCredentialPolicy() (settingsintegration.ApiCredentialCon
 	return s.settings.GetApiCredentialConfig()
 }
 
-func (s *Service) SaveApiCredentialPolicy(minSpendOrRecharge decimal.Decimal, apiDocURL string) (settingsintegration.ApiCredentialConfig, error) {
+func (s *Service) SaveApiCredentialPolicy(input settingsintegration.ApiCredentialConfig) (settingsintegration.ApiCredentialConfig, error) {
 	if s == nil || s.settings == nil {
 		return settingsintegration.DefaultApiCredentialConfig(), supplypoolcontract.ErrInvalidInput
 	}
-	norm := settingsintegration.NormalizeApiCredentialConfig(settingsintegration.ApiCredentialConfig{
-		MinSpendOrRecharge: minSpendOrRecharge,
-		ApiDocURL:          apiDocURL,
-	})
-	_, err := s.settings.Update(constants.SettingKeyApiCredentialConfig, map[string]interface{}{
-		constants.SettingFieldApiMinSpendOrRecharge: norm.MinSpendOrRecharge.StringFixed(2),
-		constants.SettingFieldApiCredentialDocURL:   norm.ApiDocURL,
-	})
+	prev, _ := s.settings.GetApiCredentialConfig()
+	norm := settingsintegration.NormalizeApiCredentialConfig(input)
+	// 当启用公告且标题/正文变更（或此前版本号为 0）时，自动推进秒级版本号以便客户端重新弹窗触达
+	if norm.AnnouncementEnabled && (norm.AnnouncementTitle != prev.AnnouncementTitle || norm.AnnouncementMarkdown != prev.AnnouncementMarkdown || prev.AnnouncementVersion == 0) {
+		nextVer := time.Now().Unix()
+		if nextVer <= prev.AnnouncementVersion {
+			nextVer = prev.AnnouncementVersion + 1
+		}
+		norm.AnnouncementVersion = nextVer
+	} else if norm.AnnouncementVersion == 0 {
+		norm.AnnouncementVersion = prev.AnnouncementVersion
+	}
+	encoded := settingsintegration.EncodeApiCredentialConfig(norm)
+	_, err := s.settings.Update(constants.SettingKeyApiCredentialConfig, map[string]interface{}(encoded))
 	return norm, err
 }

@@ -31,7 +31,12 @@ type Service struct {
 	settingService        *settingsapp.Service
 	defaultEmailConfig    config.EmailConfig
 	downstreamCallbackSvc DownstreamCallbackEnqueuer
+	costSnapshotRecorder  CostSnapshotRecorder
 	userOAuthIdentityRepo externalidentitycontract.Store
+}
+
+type CostSnapshotRecorder interface {
+	RecordOrderCostFromFulfillment(rootOrLeafOrderID uint, orderSource string, tierID uint, tierName string, backorderPending bool) error
 }
 
 type BotNotifier interface {
@@ -45,6 +50,14 @@ type DownstreamCallbackEnqueuer interface {
 // SetDownstreamCallbackService 设置下游回调服务（解决循环依赖）
 func (s *Service) SetDownstreamCallbackService(svc DownstreamCallbackEnqueuer) {
 	s.downstreamCallbackSvc = svc
+}
+
+// SetCostSnapshotRecorder 注入交付完成后的真实 FIFO 批次成本快照记录器（零侵入外挂钩子）。
+func (s *Service) SetCostSnapshotRecorder(recorder CostSnapshotRecorder) {
+	if s == nil {
+		return
+	}
+	s.costSnapshotRecorder = recorder
 }
 
 // Options 汇总交付用例依赖。
@@ -182,6 +195,11 @@ func (s *Service) CreateManual(input CreateManualInput) (*fulfillmentdomain.Fulf
 			return nil, ErrOrderUpdateFailed
 		}
 		return nil, ErrFulfillmentCreateFailed
+	}
+	if s.costSnapshotRecorder != nil {
+		if snapErr := s.costSnapshotRecorder.RecordOrderCostFromFulfillment(order.ID, "retail", 0, "", false); snapErr != nil {
+			logger.Warnw("fulfillment_record_manual_cost_snapshot_failed", "order_id", order.ID, "error", snapErr)
+		}
 	}
 	if durablePayment {
 		return created, nil
@@ -416,6 +434,11 @@ func (s *Service) createAuto(orderID uint, notify bool) (*fulfillmentdomain.Fulf
 			return nil, ErrFulfillmentNotAuto
 		default:
 			return nil, ErrFulfillmentCreateFailed
+		}
+	}
+	if s.costSnapshotRecorder != nil {
+		if snapErr := s.costSnapshotRecorder.RecordOrderCostFromFulfillment(orderID, "retail", 0, "", false); snapErr != nil {
+			logger.Warnw("fulfillment_record_auto_cost_snapshot_failed", "order_id", orderID, "error", snapErr)
 		}
 	}
 	if !notify {

@@ -81,16 +81,33 @@ func (s *Service) Create(input CreateInput) (*siteconnectiondomain.Connection, e
 	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.BaseURL) == "" {
 		return nil, siteconnectioncontract.ErrInvalid
 	}
-	if strings.TrimSpace(input.ApiKey) == "" || strings.TrimSpace(input.ApiSecret) == "" {
-		return nil, siteconnectioncontract.ErrInvalid
-	}
-
 	protocol := strings.TrimSpace(input.Protocol)
 	if protocol == "" {
 		protocol = constants.ConnectionProtocolDujiaoNext
 	}
 
-	encryptedSecret, err := crypto.Encrypt(s.encryptKey, input.ApiSecret)
+	rawKey := strings.TrimSpace(input.ApiKey)
+	rawSecret := strings.TrimSpace(input.ApiSecret)
+	if protocol == constants.ConnectionProtocolOGP {
+		// OGP 为单 Bearer Token 鉴权：允许管理员填在 ApiSecret 或 ApiKey 任一栏，统一加密进 ApiSecret，ApiKey 仅留脱敏前缀
+		token := rawSecret
+		if token == "" {
+			token = rawKey
+		}
+		if token == "" {
+			return nil, siteconnectioncontract.ErrInvalid
+		}
+		rawSecret = token
+		if len(token) > 8 && (rawKey == "" || rawKey == token) {
+			rawKey = "ogp_****" + token[len(token)-4:]
+		} else if rawKey == "" {
+			rawKey = "ogp_token"
+		}
+	} else if rawKey == "" || rawSecret == "" {
+		return nil, siteconnectioncontract.ErrInvalid
+	}
+
+	encryptedSecret, err := crypto.Encrypt(s.encryptKey, rawSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +129,7 @@ func (s *Service) Create(input CreateInput) (*siteconnectiondomain.Connection, e
 	conn := &siteconnectiondomain.Connection{
 		Name:               strings.TrimSpace(input.Name),
 		BaseURL:            strings.TrimRight(strings.TrimSpace(input.BaseURL), "/"),
-		ApiKey:             strings.TrimSpace(input.ApiKey),
+		ApiKey:             rawKey,
 		ApiSecret:          encryptedSecret,
 		Protocol:           protocol,
 		CallbackURL:        strings.TrimSpace(input.CallbackURL),

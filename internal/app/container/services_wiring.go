@@ -21,6 +21,9 @@ func (c *Container) wireServiceDependencies() {
 	})
 	c.PaymentService.SetDownstreamCallbackService(c.DownstreamCallbackService)
 	c.FulfillmentService.SetDownstreamCallbackService(c.DownstreamCallbackService)
+	if c.SupplyPoolBridge != nil {
+		c.FulfillmentService.SetCostSnapshotRecorder(c.SupplyPoolBridge)
+	}
 }
 
 // compositeProcurementDispatcher 统一承接支付回调与 USDT Outbox 的采购派发：
