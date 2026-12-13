@@ -28,8 +28,8 @@ func TestAgentExtensionNormalizersAndCostFloor(t *testing.T) {
 		t.Fatal("expected equal to cost not to trigger cost floor")
 	}
 
-	codes := ExtractPureCardCodes("ZS111111  激活网址: https://plus.185101.xyz\n\nZS222222\n")
-	if len(codes) != 2 || codes[0] != "ZS111111" || codes[1] != "ZS222222" {
+	codes := ExtractPureCardCodes("ZS111111  激活网址: https://plus.185101.xyz\n卡密：MM-123456 充值网站：https://gptplus.185101.xyz\n卡密: OB-998877 充值网站: https://plus.185101.xyz\n\nZS222222\n")
+	if len(codes) != 4 || codes[0] != "ZS111111" || codes[1] != "MM-123456" || codes[2] != "OB-998877" || codes[3] != "ZS222222" {
 		t.Fatalf("unexpected extracted pure card codes: %#v", codes)
 	}
 }

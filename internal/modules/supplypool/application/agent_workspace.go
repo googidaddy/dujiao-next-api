@@ -430,6 +430,20 @@ func (s *Service) SaveCardBatchCost(batchID uint, unitCost decimal.Decimal, conf
 	return s.catalog.RecalculateSnapshotsForBatch(batchID, unitCost, confirmed)
 }
 
+func (s *Service) GetOrderCostOverride(orderID uint) (*supplypoolcontract.OrderCostOverrideView, error) {
+	if s == nil || s.catalog == nil || orderID == 0 {
+		return nil, supplypoolcontract.ErrInvalidInput
+	}
+	return s.catalog.GetOrderCostOverrideView(orderID)
+}
+
+func (s *Service) OverrideOrderCost(orderID uint, totalCost decimal.Decimal, note string, clearOverride bool) (*supplypoolcontract.OrderCostOverrideView, error) {
+	if s == nil || s.catalog == nil || orderID == 0 {
+		return nil, supplypoolcontract.ErrInvalidInput
+	}
+	return s.catalog.OverrideOrderCost(orderID, totalCost, note, clearOverride)
+}
+
 func (s *Service) ListCardBatchCosts(batchIDs []uint) (map[uint]supplypooldomain.CardBatchCost, error) {
 	if s == nil || s.repo == nil {
 		return map[uint]supplypooldomain.CardBatchCost{}, nil

@@ -68,6 +68,8 @@ type OrderCostSnapshot struct {
 	TotalCostAmount  money.Amount `gorm:"type:decimal(20,4);not null;default:0" json:"total_cost_amount"`
 	CostConfirmed    bool         `gorm:"not null;default:false;index" json:"cost_confirmed"`
 	BackorderPending bool         `gorm:"not null;default:false;index" json:"backorder_pending"`
+	ManualOverride   bool         `gorm:"not null;default:false;index" json:"manual_override"`
+	OverrideNote     string       `gorm:"type:varchar(255);not null;default:''" json:"override_note"`
 	CreatedAt        time.Time    `gorm:"index" json:"created_at"`
 	UpdatedAt        time.Time    `gorm:"index" json:"updated_at"`
 }
@@ -126,7 +128,7 @@ func IsBelowCostFloor(unitPrice, effectiveCost decimal.Decimal) bool {
 	return unitPrice.Round(2).LessThan(effectiveCost.Round(2))
 }
 
-// ExtractPureCardCodes 从交付 payload 中剥离空白与尾随网址/说明，提取纯卡密列表，方便代理一键导卡网或拼装中性激活网址。
+// ExtractPureCardCodes 从交付 payload 中剥离中文标签（如「卡密：」）与尾随网址/说明，提取纯卡密列表，方便代理一键导卡网、本地指纹查态或拼装中性激活网址。
 func ExtractPureCardCodes(payload string) []string {
 	if strings.TrimSpace(payload) == "" {
 		return []string{}
@@ -134,20 +136,41 @@ func ExtractPureCardCodes(payload string) []string {
 	normalized := strings.ReplaceAll(payload, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	codes := make([]string, 0, len(lines))
+	labelPrefixes := []string{"卡密：", "卡密:", "卡号：", "卡号:", "兑换码：", "兑换码:", "激活码：", "激活码:", "cdk：", "cdk:", "code：", "code:"}
+	stopLabels := []string{"充值网站", "充值网址", "兑换网站", "兑换网址", "激活网站", "激活网址"}
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
+		for {
+			changed := false
+			lower := strings.ToLower(trimmed)
+			for _, lp := range labelPrefixes {
+				if strings.HasPrefix(lower, lp) {
+					trimmed = strings.TrimSpace(trimmed[len(lp):])
+					changed = true
+					break
+				}
+			}
+			if !changed {
+				break
+			}
+		}
+		for _, sl := range stopLabels {
+			if idx := strings.Index(trimmed, sl); idx > 0 {
+				trimmed = strings.TrimSpace(trimmed[:idx])
+			}
+		}
 		// 若单行形如 "CODE | https://..." 或 "CODE https://..."，提取首个非 URL token 作为纯卡密
 		fields := strings.FieldsFunc(trimmed, func(r rune) bool {
-			return r == ' ' || r == '\t' || r == '|'
+			return r == ' ' || r == '\t' || r == '|' || r == '，' || r == ';' || r == '；'
 		})
 		if len(fields) == 0 {
 			continue
 		}
 		first := strings.TrimSpace(fields[0])
-		if strings.HasPrefix(strings.ToLower(first), "http://") || strings.HasPrefix(strings.ToLower(first), "https://") {
+		if first == "" || strings.HasPrefix(strings.ToLower(first), "http://") || strings.HasPrefix(strings.ToLower(first), "https://") {
 			continue
 		}
 		codes = append(codes, first)

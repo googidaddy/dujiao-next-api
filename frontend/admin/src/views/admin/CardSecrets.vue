@@ -426,11 +426,19 @@ const fetchBatches = async (page = 1, options: ListFetchOptions = {}) => {
     if (batchIds.length > 0) {
       try {
         const costRes = await adminAPI.getCardBatchCosts(batchIds)
-        const items: CardBatchCostRecord[] = Array.isArray(costRes.data?.data?.items) ? costRes.data.data.items : []
+        const rawItems = costRes.data?.data?.items
         const nextMap: Record<number, CardBatchCostRecord> = {}
-        items.forEach((item) => {
-          nextMap[Number(item.batch_id)] = item
-        })
+        if (Array.isArray(rawItems)) {
+          rawItems.forEach((item: CardBatchCostRecord) => {
+            const bid = Number(item?.batch_id || 0)
+            if (bid > 0) nextMap[bid] = item
+          })
+        } else if (rawItems && typeof rawItems === 'object') {
+          Object.entries(rawItems as Record<string, CardBatchCostRecord>).forEach(([key, item]) => {
+            const bid = Number(item?.batch_id || key || 0)
+            if (bid > 0 && item) nextMap[bid] = item
+          })
+        }
         batchCostsMap.value = nextMap
       } catch {
         batchCostsMap.value = {}

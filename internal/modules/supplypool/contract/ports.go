@@ -247,6 +247,21 @@ type CatalogBridge interface {
 	RecordOrderCostFromFulfillment(rootOrLeafOrderID uint, orderSource string, tierID uint, tierName string, backorderPending bool) error
 	DeliverMTOOrderWithCost(orderID uint, adminID uint, rawPayload string, unitCost *decimal.Decimal) error
 	RecalculateSnapshotsForBatch(batchID uint, unitCost decimal.Decimal, confirmed bool) (int, error)
+	GetOrderCostOverrideView(rootOrLeafOrderID uint) (*OrderCostOverrideView, error)
+	OverrideOrderCost(rootOrLeafOrderID uint, totalCost decimal.Decimal, note string, clearOverride bool) (*OrderCostOverrideView, error)
+}
+
+// OrderCostOverrideView 订单实际成本覆盖快照视图（供客服换卡/补差价改成本使用）。
+type OrderCostOverrideView struct {
+	OrderID         uint   `json:"order_id"`
+	LeafOrderID     uint   `json:"leaf_order_id"`
+	OrderNo         string `json:"order_no"`
+	Quantity        int    `json:"quantity"`
+	TotalSellAmount string `json:"total_sell_amount"`
+	TotalCostAmount string `json:"total_cost_amount"`
+	CostConfirmed   bool   `json:"cost_confirmed"`
+	ManualOverride  bool   `json:"manual_override"`
+	OverrideNote    string `json:"override_note"`
 }
 
 // LocalOrderSnapshot 供货池派单所需的本地叶子订单快照。

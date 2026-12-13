@@ -48,6 +48,8 @@ type SupplyPoolUseCase interface {
 	DeliverMTOOrderWithCost(orderID uint, adminID uint, rawPayload string, unitCost *decimal.Decimal) error
 	SaveCardBatchCost(batchID uint, unitCost decimal.Decimal, confirmed bool) (int, error)
 	ListCardBatchCosts(batchIDs []uint) (map[uint]supplypooldomain.CardBatchCost, error)
+	GetOrderCostOverride(orderID uint) (*supplypoolcontract.OrderCostOverrideView, error)
+	OverrideOrderCost(orderID uint, totalCost decimal.Decimal, note string, clearOverride bool) (*supplypoolcontract.OrderCostOverrideView, error)
 }
 
 type AdminHandler struct {
@@ -822,4 +824,48 @@ func (h *AdminHandler) SaveCardBatchCost(c *gin.Context) {
 		"cost_confirmed":      confirmed && uc.IsPositive(),
 		"refreshed_snapshots": refreshed,
 	})
+}
+
+func (h *AdminHandler) GetOrderCostOverride(c *gin.Context) {
+	orderID, err := ginutil.ParseParamUint(c, "order_id")
+	if err != nil || orderID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	view, err := h.service.GetOrderCostOverride(orderID)
+	if err != nil {
+		ginutil.RespondErrorWithMsg(c, response.CodeBadRequest, err.Error(), err)
+		return
+	}
+	response.Success(c, view)
+}
+
+type saveOrderCostOverrideRequest struct {
+	TotalCost     float64 `json:"total_cost"`
+	Note          string  `json:"note"`
+	ClearOverride bool    `json:"clear_override"`
+}
+
+func (h *AdminHandler) SaveOrderCostOverride(c *gin.Context) {
+	orderID, err := ginutil.ParseParamUint(c, "order_id")
+	if err != nil || orderID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req saveOrderCostOverrideRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	tc := decimal.NewFromFloat(req.TotalCost)
+	if !req.ClearOverride && tc.IsNegative() {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	view, err := h.service.OverrideOrderCost(orderID, tc, req.Note, req.ClearOverride)
+	if err != nil {
+		ginutil.RespondErrorWithMsg(c, response.CodeBadRequest, err.Error(), err)
+		return
+	}
+	response.Success(c, view)
 }

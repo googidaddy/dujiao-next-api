@@ -199,6 +199,12 @@ func upsertOrderCostSnapshotInTx(tx *gorm.DB, snap *supplypooldomain.OrderCostSn
 	if snap.AgentTierName == "" && existing.AgentTierName != "" {
 		snap.AgentTierName = existing.AgentTierName
 	}
+	if existing.ManualOverride && !snap.ManualOverride {
+		snap.TotalCostAmount = existing.TotalCostAmount
+		snap.CostConfirmed = existing.CostConfirmed
+		snap.ManualOverride = true
+		snap.OverrideNote = existing.OverrideNote
+	}
 	return tx.Model(&existing).Select(
 		"parent_order_id",
 		"user_id",
@@ -212,6 +218,8 @@ func upsertOrderCostSnapshotInTx(tx *gorm.DB, snap *supplypooldomain.OrderCostSn
 		"total_cost_amount",
 		"cost_confirmed",
 		"backorder_pending",
+		"manual_override",
+		"override_note",
 		"updated_at",
 	).Updates(snap).Error
 }
@@ -1083,4 +1091,170 @@ func (b *Bridge) RecalculateSnapshotsForBatch(batchID uint, unitCost decimal.Dec
 		}
 	}
 	return updated, nil
+}
+
+// GetOrderCostOverrideView 读取父订单或叶子订单当前的成本快照视图（供后台「换卡 / 改成本」弹窗回显）。
+func (b *Bridge) GetOrderCostOverrideView(rootOrLeafOrderID uint) (*supplypoolcontract.OrderCostOverrideView, error) {
+	if b == nil || b.db == nil || rootOrLeafOrderID == 0 {
+		return nil, supplypoolcontract.ErrInvalidInput
+	}
+	var ord orderdomain.Order
+	if err := b.db.Preload("Items").Preload("Children.Items").Where("deleted_at IS NULL").First(&ord, rootOrLeafOrderID).Error; err != nil {
+		return nil, err
+	}
+	leaves := ord.Children
+	if len(leaves) == 0 {
+		leaves = []orderdomain.Order{ord}
+	}
+	qty := 0
+	itemCostSum := decimal.Zero
+	leafIDs := make([]uint, 0, len(leaves))
+	for _, lf := range leaves {
+		leafIDs = append(leafIDs, lf.ID)
+		for _, it := range lf.Items {
+			qty += it.Quantity
+			itemCostSum = itemCostSum.Add(it.CostPrice.Decimal.Mul(decimal.NewFromInt(int64(it.Quantity))))
+		}
+	}
+	if qty <= 0 {
+		qty = 1
+	}
+
+	view := &supplypoolcontract.OrderCostOverrideView{
+		OrderID:         ord.ID,
+		LeafOrderID:     leaves[0].ID,
+		OrderNo:         ord.OrderNo,
+		Quantity:        qty,
+		TotalSellAmount: ord.TotalAmount.StringFixed(2),
+		TotalCostAmount: itemCostSum.Round(2).StringFixed(2),
+		CostConfirmed:   itemCostSum.IsPositive(),
+		ManualOverride:  false,
+		OverrideNote:    "",
+	}
+
+	if b.db.Migrator().HasTable(&supplypooldomain.OrderCostSnapshot{}) {
+		var snaps []supplypooldomain.OrderCostSnapshot
+		if err := b.db.Where("order_id IN ?", leafIDs).Order("id ASC").Find(&snaps).Error; err == nil && len(snaps) > 0 {
+			snapSum := decimal.Zero
+			allConf := true
+			anyManual := false
+			note := ""
+			for _, sn := range snaps {
+				snapSum = snapSum.Add(sn.TotalCostAmount.Decimal)
+				if !sn.CostConfirmed {
+					allConf = false
+				}
+				if sn.ManualOverride {
+					anyManual = true
+					if note == "" && sn.OverrideNote != "" {
+						note = sn.OverrideNote
+					}
+				}
+			}
+			view.TotalCostAmount = snapSum.Round(2).StringFixed(2)
+			view.CostConfirmed = allConf
+			view.ManualOverride = anyManual
+			view.OverrideNote = note
+		}
+	}
+	return view, nil
+}
+
+// OverrideOrderCost 人工换卡或补差价后直接覆盖该订单总成本（置 manual_override=true 防止被批次重算或中心卡密指纹覆盖；clearOverride=true 时清除人工锁并重算）。
+func (b *Bridge) OverrideOrderCost(rootOrLeafOrderID uint, totalCost decimal.Decimal, note string, clearOverride bool) (*supplypoolcontract.OrderCostOverrideView, error) {
+	if b == nil || b.db == nil || rootOrLeafOrderID == 0 || (!clearOverride && totalCost.IsNegative()) {
+		return nil, supplypoolcontract.ErrInvalidInput
+	}
+	var ord orderdomain.Order
+	if err := b.db.Preload("Items").Preload("Children.Items").Where("deleted_at IS NULL").First(&ord, rootOrLeafOrderID).Error; err != nil {
+		return nil, err
+	}
+	leaves := ord.Children
+	parentID := ord.ID
+	if len(leaves) == 0 {
+		leaves = []orderdomain.Order{ord}
+		parentID = 0
+		if ord.ParentID != nil {
+			parentID = *ord.ParentID
+		}
+	}
+
+	trimmedNote := strings.TrimSpace(note)
+	if len([]rune(trimmedNote)) > 200 {
+		trimmedNote = string([]rune(trimmedNote)[:200])
+	}
+
+	if clearOverride {
+		leafIDs := make([]uint, 0, len(leaves))
+		for _, lf := range leaves {
+			leafIDs = append(leafIDs, lf.ID)
+		}
+		if b.db.Migrator().HasTable(&supplypooldomain.OrderCostSnapshot{}) {
+			if err := b.db.Model(&supplypooldomain.OrderCostSnapshot{}).
+				Where("order_id IN ?", leafIDs).
+				Updates(map[string]interface{}{
+					"manual_override": false,
+					"override_note":   "",
+					"updated_at":      time.Now(),
+				}).Error; err != nil {
+				return nil, err
+			}
+		}
+		_ = b.RecordOrderCostFromFulfillment(ord.ID, supplypooldomain.OrderSourceRetail, 0, "", false)
+		return b.GetOrderCostOverrideView(ord.ID)
+	}
+
+	err := b.db.Transaction(func(tx *gorm.DB) error {
+		remaining := totalCost.Round(4)
+		for idx, lf := range leaves {
+			leafCost := remaining
+			if len(leaves) > 1 && idx < len(leaves)-1 {
+				if ord.TotalAmount.Decimal.IsPositive() {
+					ratio := lf.TotalAmount.Decimal.Div(ord.TotalAmount.Decimal)
+					leafCost = totalCost.Mul(ratio).Round(4)
+				} else {
+					leafCost = totalCost.Div(decimal.NewFromInt(int64(len(leaves)))).Round(4)
+				}
+				remaining = remaining.Sub(leafCost)
+			}
+
+			var prodID, skuID uint
+			qty := 1
+			if len(lf.Items) > 0 {
+				prodID = lf.Items[0].ProductID
+				skuID = lf.Items[0].SKUID
+				if lf.Items[0].Quantity > 0 {
+					qty = lf.Items[0].Quantity
+				}
+				unitItemCost := leafCost.Div(decimal.NewFromInt(int64(qty))).Round(2)
+				_ = tx.Model(&orderdomain.OrderItem{}).
+					Where("id = ?", lf.Items[0].ID).
+					Update("cost_price", money.FromDecimal(unitItemCost)).Error
+			}
+
+			snap := &supplypooldomain.OrderCostSnapshot{
+				OrderID:          lf.ID,
+				ParentOrderID:    parentID,
+				UserID:           lf.UserID,
+				ProductID:        prodID,
+				SKUID:            skuID,
+				OrderSource:      supplypooldomain.OrderSourceRetail,
+				Quantity:         qty,
+				TotalSellAmount:  lf.TotalAmount,
+				TotalCostAmount:  money.FromDecimal(leafCost),
+				CostConfirmed:    true,
+				BackorderPending: false,
+				ManualOverride:   true,
+				OverrideNote:     trimmedNote,
+			}
+			if err := upsertOrderCostSnapshotInTx(tx, snap); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return b.GetOrderCostOverrideView(ord.ID)
 }

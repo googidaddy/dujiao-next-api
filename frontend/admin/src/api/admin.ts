@@ -1136,6 +1136,12 @@ export const adminAPI = {
     }),
   saveCardBatchCost: (batchId: number, data: { unit_cost: number; confirmed?: boolean }) =>
     api.put(`/admin/supply-pool/batch-costs/${batchId}`, data),
+  getOrderCostOverride: (orderId: number) =>
+    api.get(`/admin/supply-pool/orders/${orderId}/cost-override`),
+  saveOrderCostOverride: (
+    orderId: number,
+    data: { total_cost: number; note?: string; clear_override?: boolean }
+  ) => api.put(`/admin/supply-pool/orders/${orderId}/cost-override`, data),
 
   // 对账管理
   runReconciliation: (data: { connection_id: number; type: string; time_range_start: string; time_range_end: string }) => api.post('/admin/reconciliation/run', data),
