@@ -79,10 +79,19 @@ jobs:
           set -euo pipefail
           go test -race -count=1 -json ./internal/persistence/integrationtest/payment ./internal/modules/payment/... ./internal/modules/fulfillment/... ./internal/modules/affiliate/... ./internal/modules/memberlevel/... ./internal/modules/notification/... ./internal/modules/downstreamcallback/... ./internal/app/jobs/consumer ./internal/architecture > "$RUNNER_TEMP/payment-tests.jsonl"
           python3 ops/maimen/scripts/check_payment_test_report.py "$RUNNER_TEMP/payment-tests.jsonl"
+      - name: Cache govulncheck binary
+        id: cache-govulncheck
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tools/govulncheck
+          key: govulncheck-v1.8.0-${{ runner.os }}-${{ hashFiles('go.mod') }}
       - name: Check reachable vulnerabilities in both merchant entry points
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
-          govulncheck ./cmd/server ./cmd/payment-ops
+          if [ ! -x "${{ runner.temp }}/tools/govulncheck" ]; then
+            mkdir -p "${{ runner.temp }}/tools"
+            GOBIN="${{ runner.temp }}/tools" go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          fi
+          "${{ runner.temp }}/tools/govulncheck" ./cmd/server ./cmd/payment-ops
       - name: Retain synthetic test evidence, including failed runs
         if: always()
         uses: actions/upload-artifact@v4
@@ -113,14 +122,36 @@ jobs:
         run: |
           (cd frontend/admin && pnpm install --frozen-lockfile)
           (cd frontend/user && pnpm install --frozen-lockfile)
+      - name: Cache vue-tsc incremental build info
+        uses: actions/cache@v4
+        with:
+          path: |
+            frontend/admin/node_modules/.tmp
+            frontend/user/node_modules/.tmp
+          key: vue-tsbuildinfo-${{ runner.os }}-${{ hashFiles('frontend/admin/pnpm-lock.yaml', 'frontend/user/pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            vue-tsbuildinfo-${{ runner.os }}-${{ hashFiles('frontend/admin/pnpm-lock.yaml', 'frontend/user/pnpm-lock.yaml') }}-
       - name: Run frontend tests
         run: |
           (cd frontend/admin && pnpm test)
           (cd frontend/user && pnpm test)
-      - name: Build both frontends
+      - name: Build both frontends in parallel
         run: |
-          (cd frontend/admin && pnpm build:fullstack)
-          (cd frontend/user && pnpm build)
+          (cd frontend/admin && pnpm build:fullstack) &
+          PID_ADMIN=$!
+          (cd frontend/user && pnpm build) &
+          PID_USER=$!
+          wait $PID_ADMIN
+          wait $PID_USER
+      - name: Upload verified frontend dist for Docker image assembly
+        uses: actions/upload-artifact@v4
+        with:
+          name: prebuilt-frontends-${{ github.sha }}
+          path: |
+            frontend/admin/dist
+            frontend/user/dist
+          if-no-files-found: error
+          retention-days: 1
 
   image:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/maimen-fullstack' && github.repository == 'googidaddy/dujiao-next-api'
@@ -134,6 +165,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Download verified prebuilt frontend assets
+        uses: actions/download-artifact@v4
+        with:
+          name: prebuilt-frontends-${{ github.sha }}
+          path: .ci-frontend-raw
+      - name: Stage prebuilt frontend assets for go:embed
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-frontend-dist
+          if [ -d .ci-frontend-raw/admin/dist ]; then
+            mv .ci-frontend-raw/admin/dist .ci-frontend-dist/admin
+            mv .ci-frontend-raw/user/dist .ci-frontend-dist/user
+          else
+            mv .ci-frontend-raw/frontend/admin/dist .ci-frontend-dist/admin
+            mv .ci-frontend-raw/frontend/user/dist .ci-frontend-dist/user
+          fi
+          test -f .ci-frontend-dist/admin/index.html
+          test -f .ci-frontend-dist/user/index.html
+          rm -rf .ci-frontend-raw
       - uses: docker/setup-buildx-action@v3
       - name: Build the exact source commit
         uses: docker/build-push-action@v6
@@ -144,7 +194,9 @@ jobs:
           load: true
           push: false
           tags: ${{ env.IMAGE_NAME }}:fullstack-${{ github.sha }}
-          build-args: APP_VERSION=${{ env.UPSTREAM_VERSION }}-maimen.${{ github.sha }}
+          build-args: |
+            APP_VERSION=${{ env.UPSTREAM_VERSION }}-maimen.${{ github.sha }}
+            FRONTEND_SOURCE=prebuilt
           labels: |
             org.opencontainers.image.source=https://github.com/googidaddy/dujiao-next-api
             org.opencontainers.image.revision=${{ github.sha }}

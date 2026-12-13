@@ -437,9 +437,9 @@ func resolveSKUAgentDisplayName(prodTitle jsonmap.JSON, spec jsonmap.JSON, skuCo
 	return pName
 }
 
-// ListAgentWorkspaceBatches 查询指定代理的采购批次列表（仅返回代理订单，屏蔽零售单与任何内部成本/上游字段）。
+// ListAgentWorkspaceBatches 查询指定代理的采购批次列表（仅返回代理订单，屏蔽零售单与任何内部成本/上游字段，支持按 status 服务端跨页精准筛选）。
 // 返回值：items, total, processingCount（正在处理发货的订单笔数，用于左侧导航角标）, err
-func (b *Bridge) ListAgentWorkspaceBatches(userID uint, page, pageSize int, includeCodes bool) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error) {
+func (b *Bridge) ListAgentWorkspaceBatches(userID uint, page, pageSize int, statusFilter string, includeCodes bool) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error) {
 	if b == nil || b.db == nil || userID == 0 {
 		return []supplypoolcontract.AgentWorkspaceBatchSummary{}, 0, 0, nil
 	}
@@ -456,15 +456,23 @@ func (b *Bridge) ListAgentWorkspaceBatches(userID uint, page, pageSize int, incl
 		return []supplypoolcontract.AgentWorkspaceBatchSummary{}, 0, 0, nil
 	}
 
+	processingStatuses := []string{constants.OrderStatusPaid, constants.OrderStatusFulfilling, constants.OrderStatusPartiallyDelivered}
 	var processingCnt int64
 	_ = b.db.Model(&orderdomain.Order{}).
 		Where("id IN ? AND user_id = ? AND status IN ? AND deleted_at IS NULL",
-			agentRootIDs, userID, []string{constants.OrderStatusPaid, constants.OrderStatusFulfilling, constants.OrderStatusPartiallyDelivered}).
+			agentRootIDs, userID, processingStatuses).
 		Count(&processingCnt).Error
 
 	baseQ := b.db.Model(&orderdomain.Order{}).
 		Where("id IN ? AND user_id = ? AND status <> ? AND deleted_at IS NULL",
 			agentRootIDs, userID, constants.OrderStatusPendingPayment)
+
+	switch strings.ToLower(strings.TrimSpace(statusFilter)) {
+	case "processing":
+		baseQ = baseQ.Where("status IN ?", processingStatuses)
+	case "delivered":
+		baseQ = baseQ.Where("status IN ?", []string{constants.OrderStatusDelivered, constants.OrderStatusCompleted, constants.OrderStatusPartiallyRefunded})
+	}
 
 	var total int64
 	if err := baseQ.Count(&total).Error; err != nil {
@@ -925,7 +933,7 @@ func (b *Bridge) DeliverMTOOrderWithCost(orderID uint, adminID uint, rawPayload 
 			return supplypoolcontract.ErrInvalidInput
 		}
 		effectiveUnitCost = *unitCost
-		costConfirmed = unitCost.IsPositive()
+		costConfirmed = true
 	}
 	totalCost := effectiveUnitCost.Mul(decimal.NewFromInt(int64(lineCount))).Round(4)
 
@@ -1054,7 +1062,7 @@ func (b *Bridge) RecalculateSnapshotsForBatch(batchID uint, unitCost decimal.Dec
 		ProductID:     batch.ProductID,
 		SKUID:         batch.SKUID,
 		UnitCost:      money.FromDecimal(unitCost.Round(4)),
-		CostConfirmed: confirmed && unitCost.IsPositive(),
+		CostConfirmed: confirmed && !unitCost.IsNegative(),
 		UpdatedAt:     now,
 	}
 	var existing supplypooldomain.CardBatchCost

@@ -127,7 +127,7 @@ const manualRefundSuccess = ref('')
 const manualRefundForm = reactive({
   amount: '',
   reason: '',
-  paymentFeeRefunded: true,
+  paymentFeeRefunded: false,
 })
 const manualConfirmSubmitting = ref(false)
 const manualConfirmError = ref('')
@@ -495,7 +495,7 @@ const resetRefundForm = () => {
 const resetManualRefundForm = () => {
   manualRefundForm.amount = ''
   manualRefundForm.reason = ''
-  manualRefundForm.paymentFeeRefunded = true
+  manualRefundForm.paymentFeeRefunded = false
   manualRefundError.value = ''
   manualRefundSuccess.value = ''
 }
@@ -648,7 +648,7 @@ const submitManualRefund = async () => {
     manualRefundSuccess.value = t('admin.orders.manualRefundSuccess')
     manualRefundForm.amount = ''
     manualRefundForm.reason = ''
-    manualRefundForm.paymentFeeRefunded = true
+    manualRefundForm.paymentFeeRefunded = false
     await fetchOrderDetail(Number(selectedOrder.value.id))
     emit('refresh')
   } catch (err: any) {

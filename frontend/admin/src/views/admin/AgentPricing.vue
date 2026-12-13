@@ -716,11 +716,19 @@ const filteredBatchProducts = computed(() => {
 const fetchBatchCatalog = async (kw = '') => {
   batchLoading.value = true
   try {
-    const [prodRes, badgeRes] = await Promise.all([
-      adminAPI.getProducts({ page: 1, page_size: 80, search: kw.trim() || undefined }),
-      adminAPI.getSupplyPoolProductBadges(),
-    ])
-    batchProducts.value = Array.isArray(prodRes.data?.data) ? prodRes.data.data : []
+    const badgePromise = adminAPI.getSupplyPoolProductBadges()
+    const allProds: AdminProduct[] = []
+    let page = 1
+    let totalPage = 1
+    do {
+      const prodRes = await adminAPI.getProducts({ page, page_size: 200, search: kw.trim() || undefined })
+      const list = Array.isArray(prodRes.data?.data) ? prodRes.data.data : []
+      allProds.push(...list)
+      totalPage = Number(prodRes.data?.pagination?.total_page || 1)
+      page += 1
+    } while (page <= totalPage && page <= 10)
+    const badgeRes = await badgePromise
+    batchProducts.value = allProds
     const badgeList: PooledProductBadge[] = badgeRes.data?.data?.items || []
     const m = new Map<number, number>()
     badgeList.forEach((b) => m.set(b.product_id, b.pooled_sku_count))

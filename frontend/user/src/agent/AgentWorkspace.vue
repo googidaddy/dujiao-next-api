@@ -705,6 +705,35 @@
                   </tbody>
                 </table>
               </div>
+              <div
+                v-if="rechargePagination.total_page > 1"
+                class="flex items-center justify-end gap-2 px-4 py-3 border-t text-xs"
+              >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  :disabled="rechargePagination.page <= 1 || rechargeListLoading"
+                  @click="loadRecharges(rechargePagination.page - 1)"
+                >
+                  {{ t('agentWorkspace.pagination.prev') }}
+                </Button>
+                <span class="text-muted-foreground font-mono">
+                  {{
+                    t('agentWorkspace.pagination.pageInfo', {
+                      page: rechargePagination.page,
+                      total: rechargePagination.total_page,
+                    })
+                  }}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  :disabled="rechargePagination.page >= rechargePagination.total_page || rechargeListLoading"
+                  @click="loadRecharges(rechargePagination.page + 1)"
+                >
+                  {{ t('agentWorkspace.pagination.next') }}
+                </Button>
+              </div>
             </div>
           </section>
 
@@ -762,6 +791,35 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
+            <div
+              v-if="txnPagination.total_page > 1"
+              class="flex items-center justify-end gap-2 px-4 py-3 border-t text-xs"
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                :disabled="txnPagination.page <= 1 || txnLoading"
+                @click="loadTransactions(txnPagination.page - 1)"
+              >
+                {{ t('agentWorkspace.pagination.prev') }}
+              </Button>
+              <span class="text-muted-foreground font-mono">
+                {{
+                  t('agentWorkspace.pagination.pageInfo', {
+                    page: txnPagination.page,
+                    total: txnPagination.total_page,
+                  })
+                }}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                :disabled="txnPagination.page >= txnPagination.total_page || txnLoading"
+                @click="loadTransactions(txnPagination.page + 1)"
+              >
+                {{ t('agentWorkspace.pagination.next') }}
+              </Button>
             </div>
           </section>
 
@@ -1118,6 +1176,7 @@ import DOMPurify from 'dompurify'
 import { Button } from '@/components/ui/button'
 import { walletAPI } from '../api'
 import { useAppStore } from '../stores/app'
+import { copyText } from '../utils/clipboard'
 import { amountToCents, calculateFeeCents, centsToAmount, rateToBasisPoints } from '../utils/money'
 import ApiPanel from '../views/personal/ApiPanel.vue'
 import {
@@ -1453,6 +1512,7 @@ const loadBatches = async (page = 1) => {
     const res = await agentWorkspaceAPI.getBatches({
       page,
       page_size: batchPagination.value.page_size,
+      status: batchStatusFilter.value === 'all' ? undefined : batchStatusFilter.value,
     })
     const payload = res.data?.data
     batches.value = Array.isArray(payload?.items) ? payload.items : Array.isArray(payload) ? payload : []
@@ -1468,7 +1528,9 @@ const loadBatches = async (page = 1) => {
 }
 
 const changeBatchFilter = (flt: 'all' | 'delivered' | 'processing') => {
+  if (batchStatusFilter.value === flt) return
   batchStatusFilter.value = flt
+  void loadBatches(1)
 }
 
 const showBatchDrawer = ref(false)
@@ -1494,8 +1556,12 @@ const openBatchDetail = async (orderNo: string) => {
 const handleCopyPureCards = async () => {
   const text = formatPureCardList(activeBatchCodes.value)
   if (!text) return
-  await navigator.clipboard.writeText(text)
-  showBanner(t('agentWorkspace.batches.copiedPure', { count: activeBatchCodes.value.length }), 'success')
+  try {
+    await copyText(text)
+    showBanner(t('agentWorkspace.batches.copiedPure', { count: activeBatchCodes.value.length }), 'success')
+  } catch {
+    showBanner('浏览器限制了自动剪贴板，请直接全选列表手动复制', 'error')
+  }
 }
 
 const handleCopyCardsWithUrl = async () => {
@@ -1506,8 +1572,12 @@ const handleCopyCardsWithUrl = async () => {
     t('agentWorkspace.batches.activationUrlLabel'),
   )
   if (!text) return
-  await navigator.clipboard.writeText(text)
-  showBanner(t('agentWorkspace.batches.copiedWithUrl', { count: activeBatchCodes.value.length }), 'success')
+  try {
+    await copyText(text)
+    showBanner(t('agentWorkspace.batches.copiedWithUrl', { count: activeBatchCodes.value.length }), 'success')
+  } catch {
+    showBanner('浏览器限制了自动剪贴板，请直接全选列表手动复制', 'error')
+  }
 }
 
 const handleExportPureTxt = () => {

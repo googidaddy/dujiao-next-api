@@ -240,7 +240,7 @@ type CatalogBridge interface {
 	SetProductUpstreamExposure(productID uint, productEnabled *bool, skuEnabled map[uint]bool) error
 	BatchSetProductsUpstreamEnabled(productIDs []uint, enabled bool) (int64, error)
 	ListOpenProductsForAgentWorkspace() ([]LocalProductView, map[uint]string, error)
-	ListAgentWorkspaceBatches(userID uint, page, pageSize int, includeCodes bool) ([]AgentWorkspaceBatchSummary, int64, int, error)
+	ListAgentWorkspaceBatches(userID uint, page, pageSize int, statusFilter string, includeCodes bool) ([]AgentWorkspaceBatchSummary, int64, int, error)
 	GetAgentWorkspaceBatchDetail(userID uint, orderNo string) (*AgentWorkspaceBatchSummary, error)
 	ListAgentWorkspaceRecharges(userID uint, page, pageSize int) ([]AgentWorkspaceRechargeRow, int64, error)
 	ListAgentWorkspaceTransactions(userID uint, page, pageSize int) ([]AgentWorkspaceTxnRow, int64, error)

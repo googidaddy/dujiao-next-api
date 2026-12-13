@@ -381,18 +381,18 @@ func (s *Service) BuildAgentWorkspaceOverview(
 		}
 	}
 
-	recentBatches, _, procCnt, _ := s.catalog.ListAgentWorkspaceBatches(userID, 1, 8, false)
+	recentBatches, _, procCnt, _ := s.catalog.ListAgentWorkspaceBatches(userID, 1, 8, "", false)
 	out.Products = items
 	out.RecentBatches = recentBatches
 	out.ProcessingCount = procCnt
 	return out, nil
 }
 
-func (s *Service) ListAgentWorkspaceBatches(userID uint, page, pageSize int) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error) {
+func (s *Service) ListAgentWorkspaceBatches(userID uint, page, pageSize int, statusFilter string) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error) {
 	if s == nil || s.catalog == nil || userID == 0 {
 		return []supplypoolcontract.AgentWorkspaceBatchSummary{}, 0, 0, nil
 	}
-	return s.catalog.ListAgentWorkspaceBatches(userID, page, pageSize, false)
+	return s.catalog.ListAgentWorkspaceBatches(userID, page, pageSize, statusFilter, false)
 }
 
 func (s *Service) GetAgentWorkspaceBatchDetail(userID uint, orderNo string) (*supplypoolcontract.AgentWorkspaceBatchSummary, error) {

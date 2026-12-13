@@ -809,6 +809,10 @@ func (h *AdminHandler) SaveCardBatchCost(c *gin.Context) {
 		return
 	}
 	uc := decimal.NewFromFloat(req.UnitCost)
+	if uc.IsNegative() {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
 	confirmed := uc.IsPositive()
 	if req.Confirmed != nil {
 		confirmed = *req.Confirmed
@@ -821,7 +825,7 @@ func (h *AdminHandler) SaveCardBatchCost(c *gin.Context) {
 	response.Success(c, gin.H{
 		"batch_id":            batchID,
 		"unit_cost":           uc.Round(4).StringFixed(4),
-		"cost_confirmed":      confirmed && uc.IsPositive(),
+		"cost_confirmed":      confirmed && !uc.IsNegative(),
 		"refreshed_snapshots": refreshed,
 	})
 }

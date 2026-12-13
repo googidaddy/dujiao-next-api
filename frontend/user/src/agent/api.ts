@@ -122,7 +122,7 @@ export const agentWorkspaceAPI = {
   getOverview: () => userApi.get('/agent/overview'),
   createOrder: (data: { sku_id: number; quantity: number; idempotency_key: string }) =>
     userApi.post('/agent/orders', data),
-  getBatches: (params?: { page?: number; page_size?: number }) =>
+  getBatches: (params?: { page?: number; page_size?: number; status?: string }) =>
     userApi.get('/agent/batches', { params }),
   getBatchDetail: (orderNo: string) =>
     userApi.get(`/agent/batches/${encodeURIComponent(orderNo)}`),

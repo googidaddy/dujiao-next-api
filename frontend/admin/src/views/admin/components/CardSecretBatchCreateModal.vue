@@ -88,16 +88,25 @@ const handleBatchCreate = async () => {
     })
     const createdBatchId = Number(res.data?.data?.batch_id || 0)
     const rawCost = String(batchForm.value.unit_cost ?? '').trim()
+    let costSaveFailed = false
     if (createdBatchId > 0 && rawCost !== '' && Number.isFinite(Number(rawCost)) && Number(rawCost) >= 0) {
-      await adminAPI.saveCardBatchCost(createdBatchId, {
-        unit_cost: Number(rawCost),
-        confirmed: true,
-      })
+      try {
+        await adminAPI.saveCardBatchCost(createdBatchId, {
+          unit_cost: Number(rawCost),
+          confirmed: true,
+        })
+      } catch {
+        costSaveFailed = true
+      }
     }
-    batchSuccess.value = t('admin.cardSecrets.success.batchCreated')
     batchForm.value.secrets = ''
     batchForm.value.unit_cost = ''
     emit('success')
+    if (costSaveFailed) {
+      batchError.value = `卡密已入库（批次 #${createdBatchId}），但单卡进价保存异常，请在批次列表点击「改成本」补填（切勿重复导入卡密）`
+    } else {
+      batchSuccess.value = t('admin.cardSecrets.success.batchCreated')
+    }
   } catch (err: any) {
     batchError.value = err.message || t('admin.cardSecrets.errors.batchFailed')
   } finally {
@@ -153,15 +162,24 @@ const handleImport = async () => {
     const rawCost = String(importForm.value.unit_cost ?? '').trim()
     const res = await adminAPI.importCardSecretCSV(formData)
     const createdBatchId = Number(res.data?.data?.batch_id || 0)
+    let costSaveFailed = false
     if (createdBatchId > 0 && rawCost !== '' && Number.isFinite(Number(rawCost)) && Number(rawCost) >= 0) {
-      await adminAPI.saveCardBatchCost(createdBatchId, {
-        unit_cost: Number(rawCost),
-        confirmed: true,
-      })
+      try {
+        await adminAPI.saveCardBatchCost(createdBatchId, {
+          unit_cost: Number(rawCost),
+          confirmed: true,
+        })
+      } catch {
+        costSaveFailed = true
+      }
     }
-    importSuccess.value = t('admin.cardSecrets.success.imported')
     resetImportForm()
     emit('success')
+    if (costSaveFailed) {
+      importError.value = `CSV 卡密已入库（批次 #${createdBatchId}），但单卡进价保存异常，请在批次列表点击「改成本」补填（切勿重复导入）`
+    } else {
+      importSuccess.value = t('admin.cardSecrets.success.imported')
+    }
   } catch (err: any) {
     importError.value = err.message || t('admin.cardSecrets.errors.importFailed')
   } finally {

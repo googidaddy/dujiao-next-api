@@ -2,22 +2,26 @@
 #
 # 单镜像全栈构建：admin + user 两个 SPA 编译后由 go:embed 打进同一个二进制，
 # 由同一个进程在同一端口（8080）提供服务。不再需要独立的前端容器与 nginx。
+# FRONTEND_SOURCE=build（默认，本地独立构建）| prebuilt（CI 复用前置 frontend 任务已编译验证的 dist，消除二次重复编译）。
+ARG FRONTEND_SOURCE=build
 
-# ---- 阶段 1：构建两个前端 ----
-# 固定在构建机原生架构上跑（前端产物与目标架构无关），避免 buildx 多平台构建时
-# 在 QEMU 模拟的 arm64 下重跑一遍 Node —— 那样构建耗时会差一个数量级。
-FROM --platform=$BUILDPLATFORM node:24.11.1-alpine AS frontend
+# ---- 阶段 1a：从源码构建两个前端（本地 docker build 默认路径，启用 pnpm store BuildKit 缓存） ----
+FROM --platform=$BUILDPLATFORM node:24.11.1-alpine AS frontend-build
 
 WORKDIR /src
 
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    PNPM_HOME="/pnpm" \
+    PATH="/pnpm:$PATH"
 RUN corepack enable
 
 # 先只拷 manifest，让依赖安装层能在源码变动时命中缓存
 COPY frontend/admin/package.json frontend/admin/pnpm-lock.yaml ./admin/
 COPY frontend/user/package.json  frontend/user/pnpm-lock.yaml  ./user/
-RUN cd admin && pnpm install --frozen-lockfile
-RUN cd user  && pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=maimen-pnpm-store,target=/pnpm/store \
+    cd admin && pnpm install --frozen-lockfile --store-dir=/pnpm/store
+RUN --mount=type=cache,id=maimen-pnpm-store,target=/pnpm/store \
+    cd user  && pnpm install --frozen-lockfile --store-dir=/pnpm/store
 
 COPY frontend/admin ./admin
 COPY frontend/user  ./user
@@ -27,7 +31,14 @@ COPY frontend/user  ./user
 RUN cd admin && pnpm run build:fullstack
 RUN cd user  && pnpm run build
 
-# ---- 阶段 2：构建内嵌前端的 Go 二进制 ----
+# ---- 阶段 1b：CI 复用前置 frontend 任务已通过测试与构建的产物 ----
+FROM scratch AS frontend-prebuilt
+COPY .ci-frontend-dist/admin /src/admin/dist
+COPY .ci-frontend-dist/user  /src/user/dist
+
+FROM frontend-${FRONTEND_SOURCE} AS frontend
+
+# ---- 阶段 2：构建内嵌前端的 Go 二进制（启用 Go mod + GOCACHE 增量编译缓存） ----
 # 版本必须 >= go.mod 的 go 指令，官方镜像默认 GOTOOLCHAIN=local 不会自动拉取更高工具链。
 FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS builder
 
@@ -42,7 +53,8 @@ WORKDIR /src
 ENV CGO_ENABLED=0
 
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,id=maimen-gomod,target=/go/pkg/mod \
+    go mod download
 
 COPY . .
 
@@ -50,7 +62,9 @@ COPY . .
 COPY --from=frontend /src/admin/dist ./internal/web/dist/admin
 COPY --from=frontend /src/user/dist  ./internal/web/dist/user
 
-RUN set -eux; \
+RUN --mount=type=cache,id=maimen-gomod,target=/go/pkg/mod \
+    --mount=type=cache,id=maimen-gobuild,target=/root/.cache/go-build \
+    set -eux; \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH"; \
     if [ "$TARGETARCH" = "arm" ] && [ -n "$TARGETVARIANT" ]; then export GOARM="${TARGETVARIANT#v}"; fi; \
     if [ "$TARGETARCH" = "amd64" ] && [ -n "$TARGETVARIANT" ]; then export GOAMD64="${TARGETVARIANT#v}"; fi; \

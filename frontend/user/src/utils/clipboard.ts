@@ -1,7 +1,11 @@
 export const copyText = async (value: string): Promise<void> => {
   if (navigator?.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value)
-    return
+    try {
+      await navigator.clipboard.writeText(value)
+      return
+    } catch {
+      // Fall through to execCommand('copy') when clipboard permission/gesture is denied
+    }
   }
   const textarea = document.createElement('textarea')
   textarea.value = value

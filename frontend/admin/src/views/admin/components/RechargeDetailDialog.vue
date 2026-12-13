@@ -33,7 +33,7 @@ const confirmError = ref('')
 const confirming = ref(false)
 const amount = ref<string | number>('')
 const remark = ref('')
-const paymentFeeRefunded = ref(true)
+const paymentFeeRefunded = ref(false)
 const confirmRemark = ref('')
 const confirmProviderRef = ref('')
 const confirmPaymentID = ref<number | null>(null)
@@ -74,7 +74,7 @@ watch(() => [props.modelValue, props.recharge?.id], () => {
   confirmError.value = ''
   refundError.value = ''
   refundSuccess.value = ''
-  paymentFeeRefunded.value = true; amount.value = ''; remark.value = ''; confirmRemark.value = ''; confirmProviderRef.value = ''; confirmPaymentID.value = null; requestID.value = ''
+  paymentFeeRefunded.value = false; amount.value = ''; remark.value = ''; confirmRemark.value = ''; confirmProviderRef.value = ''; confirmPaymentID.value = null; requestID.value = ''
   fetchDetail()
 }, { immediate: true })
 const validateRefund = () => {
@@ -134,7 +134,7 @@ const submitManualRefund = async () => {
     requestID.value ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('')
     await adminAPI.manualRefundRecharge(id, { amount: String(amount.value), payment_fee_refunded: paymentFeeRefunded.value, remark: remark.value.trim() || undefined, request_id: requestID.value })
     refundSuccess.value = t('admin.walletRecharges.detail.manualRefundSuccess')
-    paymentFeeRefunded.value = true; amount.value = ''; remark.value = ''; confirmRemark.value = ''; confirmProviderRef.value = ''; confirmPaymentID.value = null; requestID.value = ''
+    paymentFeeRefunded.value = false; amount.value = ''; remark.value = ''; confirmRemark.value = ''; confirmProviderRef.value = ''; confirmPaymentID.value = null; requestID.value = ''
     emit('updated')
     await fetchDetail()
   } catch (err: any) {

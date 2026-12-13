@@ -74,3 +74,5 @@ id_ed25519
 *.sql.gz
 *.sql.xz
 *.sql.zst
+.ci-frontend-dist/
+.ci-frontend-raw/

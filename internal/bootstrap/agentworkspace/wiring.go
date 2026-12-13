@@ -85,11 +85,11 @@ func NewHandler(c *container.Container) *supplypoolhttp.AgentWorkspaceHandler {
 				buildUserPriceLookup(userID),
 			)
 		},
-		ListBatches: func(userID uint, page, pageSize int) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error) {
+		ListBatches: func(userID uint, page, pageSize int, statusFilter string) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error) {
 			if err := requireUnlockedAgent(userID); err != nil {
 				return nil, 0, 0, err
 			}
-			return c.SupplyPoolService.ListAgentWorkspaceBatches(userID, page, pageSize)
+			return c.SupplyPoolService.ListAgentWorkspaceBatches(userID, page, pageSize, statusFilter)
 		},
 		GetBatchDetail: func(userID uint, orderNo string) (*supplypoolcontract.AgentWorkspaceBatchSummary, error) {
 			if err := requireUnlockedAgent(userID); err != nil {

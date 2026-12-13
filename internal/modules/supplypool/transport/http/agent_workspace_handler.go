@@ -63,7 +63,7 @@ type AgentPurchaseResult struct {
 type AgentWorkspaceDependencies struct {
 	GetOverview      func(userID uint) (*supplypoolapp.AgentWorkspaceOverview, error)
 	ExecutePurchase  func(ctx context.Context, input AgentPurchaseInput) (*AgentPurchaseResult, error)
-	ListBatches      func(userID uint, page, pageSize int) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error)
+	ListBatches      func(userID uint, page, pageSize int, statusFilter string) ([]supplypoolcontract.AgentWorkspaceBatchSummary, int64, int, error)
 	GetBatchDetail   func(userID uint, orderNo string) (*supplypoolcontract.AgentWorkspaceBatchSummary, error)
 	CheckBatchStatus func(ctx context.Context, userID uint, orderNo string) ([]supplypoolapp.LocalCardStatusItem, error)
 	ListRecharges    func(userID uint, page, pageSize int) ([]supplypoolcontract.AgentWorkspaceRechargeRow, int64, error)
@@ -180,7 +180,8 @@ func (h *AgentWorkspaceHandler) ListBatches(c *gin.Context) {
 		return
 	}
 	page, pageSize := ginutil.ParsePagination(c)
-	items, total, procCnt, err := h.deps.ListBatches(userID, page, pageSize)
+	statusFilter := strings.TrimSpace(c.Query("status"))
+	items, total, procCnt, err := h.deps.ListBatches(userID, page, pageSize, statusFilter)
 	if err != nil {
 		if respondAgentGateError(c, err) {
 			return

@@ -355,8 +355,16 @@ const costOverrideForm = reactive({
 const ensureSkuCostPresets = async () => {
   if (skuPresetsLoaded.value) return
   try {
-    const res = await adminAPI.getProducts({ page: 1, page_size: 100 })
-    const rows: AdminProduct[] = Array.isArray(res.data?.data) ? res.data.data : []
+    const rows: AdminProduct[] = []
+    let page = 1
+    let totalPage = 1
+    do {
+      const res = await adminAPI.getProducts({ page, page_size: 200 })
+      const pageList: AdminProduct[] = Array.isArray(res.data?.data) ? res.data.data : []
+      rows.push(...pageList)
+      totalPage = Number(res.data?.pagination?.total_page || 1)
+      page += 1
+    } while (page <= totalPage && page <= 10)
     const list: SkuCostPreset[] = []
     rows.forEach((p) => {
       const pName = getLocalizedText(p.title || {}) || `#${p.id}`
