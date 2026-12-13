@@ -13,13 +13,13 @@ import (
 )
 
 // MountAdminRoutes 挂载 Maimen 扩展管理端路由（智能供货池、代理定价矩阵、批次进价与订单成本覆盖）。
-func MountAdminRoutes(authorized *gin.RouterGroup, c *container.Container) {
+func MountAdminRoutes(authorized gin.IRoutes, c *container.Container) {
 	supplypooltransport.RegisterAdminRoutes(authorized, supplypooltransport.NewAdminHandler(c.SupplyPoolService))
 }
 
 // MountStorefrontUserRoutes 挂载 Maimen 扩展用户端路由（隐身代理工作台 /user/agent/*）。
 func MountStorefrontUserRoutes(
-	user *gin.RouterGroup,
+	user gin.IRoutes,
 	c *container.Container,
 	redisClient *redis.Client,
 	giftCardRedeemRule middleware.RateLimitRule,
