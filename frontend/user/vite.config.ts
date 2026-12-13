@@ -20,7 +20,10 @@ export default defineConfig(({ mode }) => ({
     vue(),
     // 语言包 JSON 构建期预编译为 AST，运行时无需 message compiler（vue-i18n 走 runtime-only 构建）
     VueI18nPlugin({
-      include: [resolve(dirname(fileURLToPath(import.meta.url)), 'src/i18n/locales/**')],
+      include: [
+        resolve(dirname(fileURLToPath(import.meta.url)), 'src/i18n/locales/**'),
+        resolve(dirname(fileURLToPath(import.meta.url)), 'src/extensions/maimen/locales/**'),
+      ],
       dropMessageCompiler: true,
     }),
     cfAsyncModuleScriptPlugin(),

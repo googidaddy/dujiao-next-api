@@ -9,8 +9,19 @@ describe('SupplyPool, AgentPricing & Full-Chain Order Trace tri-lingual i18n cov
     '../views/admin/AgentPricing.vue',
     '../views/admin/ApiCredentials.vue',
     '../views/admin/Orders.vue',
+    '../views/admin/CardSecrets.vue',
     '../views/admin/components/OrderDetailDialog.vue',
     '../components/admin/ProductSearchCombobox.vue',
+    '../extensions/maimen/components/MaimenOrderActions.vue',
+    '../extensions/maimen/components/MaimenBatchCostPills.vue',
+    '../extensions/maimen/components/MaimenBatchCostModal.vue',
+    '../extensions/maimen/agent-pricing/AgentAnnouncementModal.vue',
+    '../extensions/maimen/agent-pricing/AgentBatchExposureModal.vue',
+    '../extensions/maimen/agent-pricing/AgentGrantModal.vue',
+    '../extensions/maimen/agent-pricing/AgentIpWhitelistModal.vue',
+    '../extensions/maimen/agent-pricing/AgentMtoDeliverModal.vue',
+    '../extensions/maimen/agent-pricing/AgentProfileModal.vue',
+    '../extensions/maimen/agent-pricing/AgentTierModal.vue',
   ]
 
   const allStaticKeys = new Set<string>()

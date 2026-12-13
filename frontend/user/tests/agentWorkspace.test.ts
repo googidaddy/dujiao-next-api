@@ -74,24 +74,33 @@ test('user agent workspace source and 3 locales contain zero upstream or retail-
   }
 
   for (const loc of ['zh-CN', 'zh-TW', 'en-US']) {
-    const jsonPath = resolve(import.meta.dirname, `../src/i18n/locales/${loc}.json`)
-    const raw = readFileSync(jsonPath, 'utf-8')
-    const parsed = JSON.parse(raw)
-    assert.equal(typeof parsed?.agentWorkspace?.brandTitle, 'string', `missing agentWorkspace.brandTitle in ${loc}`)
-    assert.equal(typeof parsed?.agentWorkspace?.apiSyncNotice, 'string', `missing agentWorkspace.apiSyncNotice in ${loc}`)
-    assert.equal(typeof parsed?.agentWorkspace?.recharge?.minAmountHint, 'string', `missing minAmountHint in ${loc}`)
+    const baseJsonPath = resolve(import.meta.dirname, `../src/i18n/locales/${loc}.json`)
+    const extJsonPath = resolve(import.meta.dirname, `../src/extensions/maimen/locales/${loc}.json`)
+    const baseRaw = readFileSync(baseJsonPath, 'utf-8')
+    const extRaw = readFileSync(extJsonPath, 'utf-8')
+    const baseParsed = JSON.parse(baseRaw)
+    const extParsed = JSON.parse(extRaw)
+    const agentWs = { ...(baseParsed?.agentWorkspace || {}), ...(extParsed?.agentWorkspace || {}) }
+    const apiPanel = {
+      ...(baseParsed?.personalCenter?.apiPanel || {}),
+      ...(extParsed?.personalCenter?.apiPanel || {}),
+    }
+    assert.equal(typeof agentWs?.brandTitle, 'string', `missing agentWorkspace.brandTitle in ${loc}`)
+    assert.equal(typeof agentWs?.apiSyncNotice, 'string', `missing agentWorkspace.apiSyncNotice in ${loc}`)
+    assert.equal(typeof agentWs?.recharge?.minAmountHint, 'string', `missing minAmountHint in ${loc}`)
     assert.equal(
-      typeof parsed?.personalCenter?.apiPanel?.workspaceOpenBtn,
+      typeof apiPanel?.workspaceOpenBtn,
       'string',
       `missing workspaceOpenBtn in ${loc}`,
     )
     assert.equal(
-      typeof parsed?.personalCenter?.apiPanel?.copiedInline,
+      typeof apiPanel?.copiedInline,
       'string',
       `missing copiedInline in ${loc}`,
     )
     for (const word of forbidden) {
-      assert.equal(raw.toLowerCase().includes(word.toLowerCase()), false, `forbidden keyword ${word} in ${loc}.json`)
+      assert.equal(baseRaw.toLowerCase().includes(word.toLowerCase()), false, `forbidden keyword ${word} in base ${loc}.json`)
+      assert.equal(extRaw.toLowerCase().includes(word.toLowerCase()), false, `forbidden keyword ${word} in ext ${loc}.json`)
     }
   }
 })

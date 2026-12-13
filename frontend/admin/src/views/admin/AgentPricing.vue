@@ -2,7 +2,6 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useDebounceFn } from '@vueuse/core'
 import {
   Activity,
   AlertTriangle,
@@ -12,7 +11,6 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
-  ExternalLink,
   Flame,
   Globe,
   Layers,
@@ -31,11 +29,8 @@ import {
   Users,
   Wallet,
 } from 'lucide-vue-next'
-import DOMPurify from 'dompurify'
-import { marked } from 'marked'
 import {
   adminAPI,
-  type AgentOperationDetail,
   type AgentOperationsOverview,
   type AgentOperationsWindow,
   type AgentOpsLedgerRow,
@@ -46,24 +41,27 @@ import {
   type SKUAgentExposureItemPayload,
   type SaveAgentTierPriceItemPayload,
 } from '@/api/admin'
-import type { AdminProduct, AdminUser, AgentTier, PooledProductBadge } from '@/api/types'
+import type { AgentTier } from '@/api/types'
 import ProductSearchCombobox from '@/components/admin/ProductSearchCombobox.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogHeader, DialogScrollContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import AgentAnnouncementModal from '@/extensions/maimen/agent-pricing/AgentAnnouncementModal.vue'
+import AgentBatchExposureModal from '@/extensions/maimen/agent-pricing/AgentBatchExposureModal.vue'
+import AgentGrantModal from '@/extensions/maimen/agent-pricing/AgentGrantModal.vue'
+import AgentIpWhitelistModal from '@/extensions/maimen/agent-pricing/AgentIpWhitelistModal.vue'
+import AgentMtoDeliverModal from '@/extensions/maimen/agent-pricing/AgentMtoDeliverModal.vue'
+import AgentProfileModal from '@/extensions/maimen/agent-pricing/AgentProfileModal.vue'
+import AgentTierModal from '@/extensions/maimen/agent-pricing/AgentTierModal.vue'
 import { adminUrl } from '@/utils/adminBase'
 import { confirmAction } from '@/utils/confirm'
 import { getLocalizedText } from '@/utils/format'
 import { notifyError, notifySuccess } from '@/utils/notify'
-import { orderStatusClass, orderStatusLabel } from '@/utils/status'
 
 type CellMode = 'inherit' | 'fixed' | 'cost_markup'
 type RoundingMode = 'none' | 'ceil_tenth' | 'ceil_int'
@@ -99,16 +97,6 @@ const policyForm = reactive({
   announcement_enabled: false,
   announcement_title: '',
   announcement_markdown: '',
-})
-
-const renderedAnnouncementHtml = computed(() => {
-  const md = policyForm.announcement_markdown.trim()
-  if (!md) return ''
-  const rawHtml = marked.parse(md, { async: false }) as string
-  return DOMPurify.sanitize(rawHtml, {
-    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'style'],
-    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'style'],
-  })
 })
 
 const fetchPolicy = async () => {
@@ -172,26 +160,16 @@ const handleSavePolicy = async () => {
 const tiersLoading = ref(false)
 const tiers = ref<AgentTier[]>([])
 const showTierModal = ref(false)
-const savingTier = ref(false)
-const editingTierId = ref<number>(0)
-
-const tierForm = reactive({
-  name_zh_cn: '',
-  name_zh_tw: '',
-  name_en_us: '',
-  slug: '',
-  sort_order: 10,
-  spend_threshold: 1000,
-  recharge_threshold: 1000,
-  default_discount_rate: 100,
-  is_active: true,
-})
+const editingTier = ref<AgentTier | null>(null)
 
 const sortedTiers = computed(() =>
   [...tiers.value].sort((a, b) => (a.sort_order !== b.sort_order ? a.sort_order - b.sort_order : a.id - b.id)),
 )
 
 const activeTiers = computed(() => sortedTiers.value.filter((tier) => tier.is_active))
+const nextTierSortOrder = computed(
+  () => sortedTiers.value.reduce((m, item) => Math.max(m, item.sort_order), 0) + 10,
+)
 
 const fetchTiers = async () => {
   tiersLoading.value = true
@@ -206,74 +184,22 @@ const fetchTiers = async () => {
 }
 
 const openCreateTierModal = () => {
-  editingTierId.value = 0
-  const maxSort = sortedTiers.value.reduce((m, item) => Math.max(m, item.sort_order), 0)
-  tierForm.name_zh_cn = ''
-  tierForm.name_zh_tw = ''
-  tierForm.name_en_us = ''
-  tierForm.slug = ''
-  tierForm.sort_order = maxSort + 10
-  tierForm.spend_threshold = 10000
-  tierForm.recharge_threshold = 10000
-  tierForm.default_discount_rate = 100
-  tierForm.is_active = true
+  editingTier.value = null
   showTierModal.value = true
 }
 
 const openEditTierModal = (tier: AgentTier) => {
-  editingTierId.value = tier.id
-  tierForm.name_zh_cn = tier.name?.['zh-CN'] || ''
-  tierForm.name_zh_tw = tier.name?.['zh-TW'] || tier.name?.['zh-CN'] || ''
-  tierForm.name_en_us = tier.name?.['en-US'] || tier.name?.['zh-CN'] || ''
-  tierForm.slug = tier.slug
-  tierForm.sort_order = tier.sort_order
-  tierForm.spend_threshold = Number(tier.spend_threshold || 0)
-  tierForm.recharge_threshold = Number(tier.recharge_threshold || 0)
-  tierForm.default_discount_rate = Number(tier.default_discount_rate || 100)
-  tierForm.is_active = tier.is_active
+  editingTier.value = tier
   showTierModal.value = true
 }
 
-const submitTierModal = async () => {
-  const zhCN = tierForm.name_zh_cn.trim()
-  const slug = tierForm.slug.trim()
-  if (!zhCN || !slug) {
-    notifyError(t('agentPricing.messages.tierRequired'))
-    return
+const handleTierSaved = async () => {
+  await fetchTiers()
+  if (selectedProductId.value > 0) {
+    await fetchMatrix(selectedProductId.value)
   }
-  savingTier.value = true
-  try {
-    const payload = {
-      name: {
-        'zh-CN': zhCN,
-        'zh-TW': tierForm.name_zh_tw.trim() || zhCN,
-        'en-US': tierForm.name_en_us.trim() || zhCN,
-      },
-      slug,
-      sort_order: Number(tierForm.sort_order) || 10,
-      spend_threshold: Math.max(0, Number(tierForm.spend_threshold) || 0),
-      recharge_threshold: Math.max(0, Number(tierForm.recharge_threshold) || 0),
-      default_discount_rate: Math.min(100, Math.max(1, Number(tierForm.default_discount_rate) || 100)),
-      is_active: tierForm.is_active,
-    }
-    if (editingTierId.value > 0) {
-      await adminAPI.updateAgentTier(editingTierId.value, payload)
-    } else {
-      await adminAPI.createAgentTier(payload)
-    }
-    notifySuccess(t('agentPricing.messages.tierSaved'))
-    showTierModal.value = false
-    await fetchTiers()
-    if (selectedProductId.value > 0) {
-      await fetchMatrix(selectedProductId.value)
-    }
-    if (activeWorkspaceTab.value === 'agents') {
-      await fetchAgentOperations()
-    }
-  } catch (err) {
-    reportError(err)
-  } finally {
-    savingTier.value = false
+  if (activeWorkspaceTab.value === 'agents') {
+    await fetchAgentOperations()
   }
 }
 
@@ -695,94 +621,15 @@ const goToSupplyPool = () => {
 
 // ==================== 4. 批量商品 API 开放白名单抽屉弹窗 ====================
 const showBatchModal = ref(false)
-const batchLoading = ref(false)
-const batchSaving = ref(false)
-const batchKeyword = ref('')
-const batchFilter = ref<'all' | 'open' | 'closed'>('all')
-const batchProducts = ref<AdminProduct[]>([])
-const batchSelectedIds = ref<number[]>([])
-const batchBadgesMap = ref<Map<number, number>>(new Map())
-
-const filteredBatchProducts = computed(() => {
-  if (batchFilter.value === 'open') {
-    return batchProducts.value.filter((p) => Boolean(p.upstream_enabled))
-  }
-  if (batchFilter.value === 'closed') {
-    return batchProducts.value.filter((p) => !p.upstream_enabled)
-  }
-  return batchProducts.value
-})
-
-const fetchBatchCatalog = async (kw = '') => {
-  batchLoading.value = true
-  try {
-    const badgePromise = adminAPI.getSupplyPoolProductBadges()
-    const allProds: AdminProduct[] = []
-    let page = 1
-    let totalPage = 1
-    do {
-      const prodRes = await adminAPI.getProducts({ page, page_size: 200, search: kw.trim() || undefined })
-      const list = Array.isArray(prodRes.data?.data) ? prodRes.data.data : []
-      allProds.push(...list)
-      totalPage = Number(prodRes.data?.pagination?.total_page || 1)
-      page += 1
-    } while (page <= totalPage && page <= 10)
-    const badgeRes = await badgePromise
-    batchProducts.value = allProds
-    const badgeList: PooledProductBadge[] = badgeRes.data?.data?.items || []
-    const m = new Map<number, number>()
-    badgeList.forEach((b) => m.set(b.product_id, b.pooled_sku_count))
-    batchBadgesMap.value = m
-  } catch (err) {
-    reportError(err)
-  } finally {
-    batchLoading.value = false
-  }
-}
-
-const debouncedBatchSearch = useDebounceFn((kw: string) => fetchBatchCatalog(kw), 280)
 
 const openBatchExposureModal = () => {
-  batchSelectedIds.value = []
-  batchKeyword.value = ''
-  batchFilter.value = 'all'
   showBatchModal.value = true
-  fetchBatchCatalog('')
 }
 
-const toggleBatchItem = (id: number, checked: boolean) => {
-  if (checked) {
-    if (!batchSelectedIds.value.includes(id)) {
-      batchSelectedIds.value = [...batchSelectedIds.value, id]
-    }
-  } else {
-    batchSelectedIds.value = batchSelectedIds.value.filter((x) => x !== id)
-  }
-}
-
-const toggleBatchSelectAll = (checked: boolean) => {
-  batchSelectedIds.value = checked ? filteredBatchProducts.value.map((p) => p.id) : []
-}
-
-const executeBatchExposure = async (enabled: boolean) => {
-  if (batchSelectedIds.value.length === 0) return
-  batchSaving.value = true
-  try {
-    await adminAPI.batchSetProductsAgentExposure({
-      product_ids: batchSelectedIds.value,
-      upstream_enabled: enabled,
-    })
-    notifySuccess(t('agentPricing.messages.batchExposureSaved', { count: batchSelectedIds.value.length }))
-    batchSelectedIds.value = []
-    await fetchBatchCatalog(batchKeyword.value)
-    productComboboxRef.value?.reload()
-    if (selectedProductId.value > 0) {
-      await fetchMatrix(selectedProductId.value)
-    }
-  } catch (err) {
-    reportError(err)
-  } finally {
-    batchSaving.value = false
+const handleBatchExposureChanged = async () => {
+  productComboboxRef.value?.reload()
+  if (selectedProductId.value > 0) {
+    await fetchMatrix(selectedProductId.value)
   }
 }
 
@@ -803,8 +650,7 @@ const opsSort = ref<OpsSortMode>('gmv')
 const savingAgentTierCredId = ref<number | null>(null)
 
 const showProfileModal = ref(false)
-const profileLoading = ref(false)
-const profileDetail = ref<AgentOperationDetail | null>(null)
+const profileCredentialId = ref<number | null>(null)
 
 const userDetailLink = (userId: number) => adminUrl(`/users/${userId}`)
 const agentOrdersLink = (userId: number) => adminUrl(`/orders?source_type=agent_api&user_id=${userId}`)
@@ -838,18 +684,6 @@ const formatCredStatusLabel = (status: string) => {
   if (status === 'pending_review') return t('apiCredentials.status.pending_review')
   if (status === 'rejected') return t('apiCredentials.status.rejected')
   return t('apiCredentials.status.approved')
-}
-
-const callbackDotClass = (status?: string) => {
-  if (status === 'sent' || status === 'success') return 'bg-emerald-500'
-  if (status === 'failed') return 'bg-red-500'
-  return 'bg-amber-500'
-}
-
-const callbackStatusText = (status?: string) => {
-  if (status === 'sent' || status === 'success') return t('agentPricing.ops.callbackSent')
-  if (status === 'failed') return t('agentPricing.ops.callbackFailed')
-  return t('agentPricing.ops.callbackPending')
 }
 
 const fetchAgentOperations = async () => {
@@ -959,30 +793,10 @@ const hasAnySignal = computed(() => {
   )
 })
 
-const openAgentProfileModal = async (credentialId: number) => {
+const openAgentProfileModal = (credentialId: number) => {
+  profileCredentialId.value = credentialId
   showProfileModal.value = true
-  profileLoading.value = true
-  profileDetail.value = null
-  try {
-    const res = await adminAPI.getAgentOperationDetail(credentialId)
-    profileDetail.value = res.data?.data || null
-  } catch (err) {
-    reportError(err)
-    showProfileModal.value = false
-  } finally {
-    profileLoading.value = false
-  }
 }
-
-const profileTrendMaxGmv = computed(() => {
-  const pts = profileDetail.value?.trend_14d || []
-  let max = 0
-  for (const pt of pts) {
-    const v = Number(pt.net_gmv) || 0
-    if (v > max) max = v
-  }
-  return max > 0 ? max : 1
-})
 
 const onWorkspaceTabChange = (val: string | number) => {
   activeWorkspaceTab.value = val === 'agents' ? 'agents' : 'matrix'
@@ -1049,174 +863,39 @@ const handleLegacyApprove = async (cred: AgentOpsLedgerRow) => {
 
 // Modal 3: 手动指定用户开通代理
 const showGrantModal = ref(false)
-const grantingAgent = ref(false)
-const userSearching = ref(false)
-const userCandidates = ref<AdminUser[]>([])
-const selectedGrantUser = ref<AdminUser | null>(null)
-const grantForm = reactive({
-  targetInput: '',
-  tierMode: '__auto__',
-  ipText: '',
-})
-
-const searchUserCandidates = async (kw: string) => {
-  const clean = kw.trim()
-  if (!clean) {
-    userCandidates.value = []
-    return
-  }
-  userSearching.value = true
-  try {
-    const res = await adminAPI.getUsers({ page: 1, page_size: 8, keyword: clean })
-    userCandidates.value = Array.isArray(res.data?.data) ? res.data.data : []
-  } catch {
-    userCandidates.value = []
-  } finally {
-    userSearching.value = false
-  }
-}
-
-const debouncedGrantUserSearch = useDebounceFn((kw: string) => searchUserCandidates(kw), 260)
 
 const openGrantAgentModal = () => {
-  selectedGrantUser.value = null
-  userCandidates.value = []
-  grantForm.targetInput = ''
-  grantForm.tierMode = '__auto__'
-  grantForm.ipText = ''
   showGrantModal.value = true
 }
 
-const pickGrantCandidate = (u: AdminUser) => {
-  selectedGrantUser.value = u
-  grantForm.targetInput = u.email
-  userCandidates.value = []
-}
-
-const submitGrantAgent = async () => {
-  const rawTarget = grantForm.targetInput.trim()
-  if (!selectedGrantUser.value && !rawTarget) {
-    notifyError(t('agentPricing.grantModal.userRequired'))
-    return
-  }
-  const ipEntries = grantForm.ipText
-    .split(/[\r\n,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-
-  const payload: {
-    user_id?: number
-    email?: string
-    override_agent_tier_id?: number | null
-    ip_whitelist?: string[]
-  } = {
-    override_agent_tier_id:
-      grantForm.tierMode === '__auto__' ? null : Number(grantForm.tierMode) || null,
-    ip_whitelist: ipEntries,
-  }
-
-  if (selectedGrantUser.value && selectedGrantUser.value.email === rawTarget) {
-    payload.user_id = selectedGrantUser.value.id
-    payload.email = selectedGrantUser.value.email
-  } else if (/^\d+$/.test(rawTarget)) {
-    payload.user_id = Number(rawTarget)
-  } else {
-    payload.email = rawTarget
-  }
-
-  grantingAgent.value = true
-  try {
-    await adminAPI.grantApiCredential(payload)
-    notifySuccess(t('agentPricing.messages.agentGranted'))
-    showGrantModal.value = false
-    activeWorkspaceTab.value = 'agents'
-    opsQuickFilter.value = 'approved'
-    await fetchAgentOperations()
-  } catch (err) {
-    reportError(err)
-  } finally {
-    grantingAgent.value = false
-  }
+const handleAgentGranted = async () => {
+  activeWorkspaceTab.value = 'agents'
+  opsQuickFilter.value = 'approved'
+  await fetchAgentOperations()
 }
 
 // Modal 4: 代配公网 IP 白名单
 const showIPModal = ref(false)
-const savingIPModal = ref(false)
 const editingIPCred = ref<AgentOpsLedgerRow | null>(null)
-const editingIPText = ref('')
-
-// Modal 6: MTO 超额直采单 · 一键直发并录成本
-const showMtoModal = ref(false)
-const mtoSubmitting = ref(false)
-const activeMtoOrder = ref<AgentOpsPendingManualSignal | null>(null)
-const mtoForm = reactive({
-  unit_cost: '',
-  payload: '',
-})
-
-const mtoPayloadLineCount = computed(() =>
-  mtoForm.payload
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean).length,
-)
-
-const openMtoDeliverModal = (mo: AgentOpsPendingManualSignal) => {
-  activeMtoOrder.value = mo
-  mtoForm.unit_cost = ''
-  mtoForm.payload = ''
-  showMtoModal.value = true
-}
-
-const submitMtoDeliver = async () => {
-  if (!activeMtoOrder.value) return
-  if (mtoPayloadLineCount.value === 0) {
-    notifyError(t('agentPricing.messages.mtoPayloadRequired'))
-    return
-  }
-  const unitCost = Math.max(0, Number(mtoForm.unit_cost) || 0)
-  mtoSubmitting.value = true
-  try {
-    await adminAPI.deliverMTOOrder(activeMtoOrder.value.order_id, {
-      payload: mtoForm.payload.trim(),
-      unit_cost: unitCost,
-    })
-    notifySuccess(t('agentPricing.messages.mtoDelivered'))
-    showMtoModal.value = false
-    await fetchAgentOperations()
-  } catch (err) {
-    reportError(err)
-  } finally {
-    mtoSubmitting.value = false
-  }
-}
 
 const openIPWhitelistModal = (cred: AgentOpsLedgerRow) => {
   editingIPCred.value = cred
-  editingIPText.value = Array.isArray(cred.ip_whitelist) ? cred.ip_whitelist.join('\n') : ''
   showIPModal.value = true
 }
 
-const submitIPWhitelistModal = async () => {
-  if (!editingIPCred.value) return
-  savingIPModal.value = true
-  try {
-    const entries = editingIPText.value
-      .split(/[\r\n,;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-    const res = await adminAPI.updateApiCredentialIPWhitelist(editingIPCred.value.id, {
-      ip_whitelist: entries,
-    })
-    const saved = Array.isArray(res.data?.data?.ip_whitelist) ? res.data.data.ip_whitelist : entries
+const handleIPWhitelistSaved = (saved: string[]) => {
+  if (editingIPCred.value) {
     editingIPCred.value.ip_whitelist = saved
-    notifySuccess(t('apiCredentials.ipWhitelist.saved'))
-    showIPModal.value = false
-  } catch (err) {
-    reportError(err)
-  } finally {
-    savingIPModal.value = false
   }
+}
+
+// Modal 6: MTO 超额直采单 · 一键直发并录成本
+const showMtoModal = ref(false)
+const activeMtoOrder = ref<AgentOpsPendingManualSignal | null>(null)
+
+const openMtoDeliverModal = (mo: AgentOpsPendingManualSignal) => {
+  activeMtoOrder.value = mo
+  showMtoModal.value = true
 }
 
 onMounted(async () => {
@@ -2555,653 +2234,48 @@ onMounted(async () => {
       </TabsContent>
     </Tabs>
 
-    <!-- Modal 1: AgentTier Create / Edit -->
-    <Dialog v-model:open="showTierModal">
-      <DialogScrollContent class="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>
-            {{
-              editingTierId > 0
-                ? t('agentPricing.tierModal.editTitle')
-                : t('agentPricing.tierModal.createTitle')
-            }}
-          </DialogTitle>
-        </DialogHeader>
+    <AgentTierModal
+      v-model:open="showTierModal"
+      :editing-tier="editingTier"
+      :next-sort-order="nextTierSortOrder"
+      @saved="handleTierSaved"
+    />
 
-        <div class="space-y-4 py-2">
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div class="space-y-1.5">
-              <Label class="text-xs">{{ t('agentPricing.tierModal.nameZhCN') }} *</Label>
-              <Input v-model="tierForm.name_zh_cn" placeholder="进阶代理 (满1万)" />
-            </div>
-            <div class="space-y-1.5">
-              <Label class="text-xs">{{ t('agentPricing.tierModal.nameZhTW') }}</Label>
-              <Input v-model="tierForm.name_zh_tw" placeholder="進階代理 (滿1萬)" />
-            </div>
-            <div class="space-y-1.5">
-              <Label class="text-xs">{{ t('agentPricing.tierModal.nameEnUS') }}</Label>
-              <Input v-model="tierForm.name_en_us" placeholder="Pro Agent (10k+)" />
-            </div>
-          </div>
+    <AgentBatchExposureModal
+      v-model:open="showBatchModal"
+      @changed="handleBatchExposureChanged"
+    />
 
-          <div class="grid grid-cols-2 gap-3">
-            <div class="space-y-1.5">
-              <Label class="text-xs">{{ t('agentPricing.tierModal.slug') }} *</Label>
-              <Input v-model="tierForm.slug" placeholder="agent-tier-10k" class="font-mono" />
-            </div>
-            <div class="space-y-1.5">
-              <Label class="text-xs">{{ t('agentPricing.tierModal.sortOrder') }}</Label>
-              <Input v-model.number="tierForm.sort_order" type="number" class="font-mono" />
-              <p class="text-[11px] text-muted-foreground">{{ t('agentPricing.tierModal.sortHint') }}</p>
-            </div>
-          </div>
+    <AgentGrantModal
+      v-model:open="showGrantModal"
+      :active-tiers="activeTiers"
+      @granted="handleAgentGranted"
+    />
 
-          <div class="grid grid-cols-2 gap-3">
-            <div class="space-y-1.5">
-              <Label class="text-xs">{{ t('agentPricing.tierModal.spendThreshold') }}</Label>
-              <Input v-model.number="tierForm.spend_threshold" type="number" min="0" step="100" class="font-mono" />
-            </div>
-            <div class="space-y-1.5">
-              <Label class="text-xs">{{ t('agentPricing.tierModal.rechargeThreshold') }}</Label>
-              <Input v-model.number="tierForm.recharge_threshold" type="number" min="0" step="100" class="font-mono" />
-            </div>
-          </div>
+    <AgentIpWhitelistModal
+      v-model:open="showIPModal"
+      :credential="editingIPCred"
+      @saved="handleIPWhitelistSaved"
+    />
 
-          <div class="grid grid-cols-2 gap-3 items-center">
-            <div class="space-y-1.5">
-              <Label class="text-xs">{{ t('agentPricing.tierModal.defaultDiscountRate') }}</Label>
-              <Input
-                v-model.number="tierForm.default_discount_rate"
-                type="number"
-                min="1"
-                max="100"
-                step="0.5"
-                class="font-mono"
-              />
-              <p class="text-[11px] text-muted-foreground">{{ t('agentPricing.tierModal.discountHint') }}</p>
-            </div>
-            <div class="flex items-center justify-between rounded-lg border p-3 mt-4">
-              <span class="text-xs font-medium">{{ t('agentPricing.tierModal.isActive') }}</span>
-              <Switch :model-value="tierForm.is_active" @update:model-value="(v) => (tierForm.is_active = v === true)" />
-            </div>
-          </div>
+    <AgentAnnouncementModal
+      v-model:open="showAnnouncementModal"
+      v-model:enabled="policyForm.announcement_enabled"
+      v-model:title="policyForm.announcement_title"
+      v-model:markdown="policyForm.announcement_markdown"
+      :saving="policySaving"
+      @save="handleSavePolicy"
+    />
 
-          <div class="flex justify-end gap-2 pt-2">
-            <Button variant="outline" @click="showTierModal = false">{{ t('admin.common.cancel') }}</Button>
-            <Button :disabled="savingTier" @click="submitTierModal">{{ t('admin.common.save') }}</Button>
-          </div>
-        </div>
-      </DialogScrollContent>
-    </Dialog>
+    <AgentMtoDeliverModal
+      v-model:open="showMtoModal"
+      :order="activeMtoOrder"
+      @delivered="fetchAgentOperations"
+    />
 
-    <!-- Modal 2: Batch Product API Exposure -->
-    <Dialog v-model:open="showBatchModal">
-      <DialogScrollContent class="max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>{{ t('agentPricing.batchModal.title') }}</DialogTitle>
-        </DialogHeader>
-
-        <div class="space-y-4 py-2">
-          <p class="text-xs text-muted-foreground">{{ t('agentPricing.batchModal.desc') }}</p>
-
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="relative flex-1 min-w-[220px]">
-              <Search class="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                :model-value="batchKeyword"
-                class="pl-8 h-9 text-sm"
-                :placeholder="t('supplyPool.combobox.searchPlaceholder')"
-                @update:model-value="
-                  (v) => {
-                    batchKeyword = String(v ?? '')
-                    debouncedBatchSearch(batchKeyword)
-                  }
-                "
-              />
-            </div>
-            <div class="flex items-center gap-1">
-              <Button
-                size="sm"
-                :variant="batchFilter === 'all' ? 'default' : 'outline'"
-                @click="batchFilter = 'all'"
-              >
-                {{ t('supplyPool.combobox.filterAll') }}
-              </Button>
-              <Button
-                size="sm"
-                :variant="batchFilter === 'open' ? 'default' : 'outline'"
-                @click="batchFilter = 'open'"
-              >
-                {{ t('agentPricing.batchModal.filterOpen') }}
-              </Button>
-              <Button
-                size="sm"
-                :variant="batchFilter === 'closed' ? 'default' : 'outline'"
-                @click="batchFilter = 'closed'"
-              >
-                {{ t('agentPricing.batchModal.filterClosed') }}
-              </Button>
-            </div>
-          </div>
-
-          <div class="border rounded-lg max-h-[360px] overflow-y-auto">
-            <table class="w-full text-xs">
-              <thead class="bg-muted/40 border-b sticky top-0">
-                <tr>
-                  <th class="p-2.5 w-10 text-left">
-                    <Checkbox
-                      :model-value="
-                        filteredBatchProducts.length > 0 &&
-                        filteredBatchProducts.every((p) => batchSelectedIds.includes(p.id))
-                      "
-                      @update:model-value="(v) => toggleBatchSelectAll(v === true)"
-                    />
-                  </th>
-                  <th class="p-2.5 text-left">{{ t('agentPricing.batchModal.colProduct') }}</th>
-                  <th class="p-2.5 text-left">{{ t('agentPricing.batchModal.colRetailPrice') }}</th>
-                  <th class="p-2.5 text-right">{{ t('agentPricing.batchModal.colStatus') }}</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y">
-                <tr v-if="batchLoading">
-                  <td colspan="4" class="p-6 text-center text-muted-foreground">
-                    {{ t('supplyPool.combobox.searching') }}
-                  </td>
-                </tr>
-                <tr v-else-if="filteredBatchProducts.length === 0">
-                  <td colspan="4" class="p-6 text-center text-muted-foreground">
-                    {{ t('supplyPool.combobox.empty') }}
-                  </td>
-                </tr>
-                <tr
-                  v-for="prod in filteredBatchProducts"
-                  :key="prod.id"
-                  class="hover:bg-muted/20 cursor-pointer"
-                  @click="toggleBatchItem(prod.id, !batchSelectedIds.includes(prod.id))"
-                >
-                  <td class="p-2.5" @click.stop>
-                    <Checkbox
-                      :model-value="batchSelectedIds.includes(prod.id)"
-                      @update:model-value="(v) => toggleBatchItem(prod.id, v === true)"
-                    />
-                  </td>
-                  <td class="p-2.5">
-                    <div class="font-medium flex items-center gap-1.5">
-                      <span class="font-mono text-muted-foreground">#{{ prod.id }}</span>
-                      <span>{{ getLocalizedText(prod.title) }}</span>
-                      <Badge
-                        v-if="(batchBadgesMap.get(prod.id) || 0) > 0"
-                        variant="secondary"
-                        class="text-[10px] px-1.5 py-0"
-                      >
-                        {{ t('supplyPool.combobox.pooledBadge', { count: batchBadgesMap.get(prod.id) }) }}
-                      </Badge>
-                    </div>
-                  </td>
-                  <td class="p-2.5 font-mono">¥{{ prod.price_amount }}</td>
-                  <td class="p-2.5 text-right">
-                    <Badge
-                      v-if="prod.upstream_enabled"
-                      variant="default"
-                      class="bg-sky-600 hover:bg-sky-600 text-white text-[10px]"
-                    >
-                      {{ t('supplyPool.combobox.apiOpenBadge') }}
-                    </Badge>
-                    <Badge v-else variant="outline" class="text-[10px]">
-                      {{ t('agentPricing.batchModal.statusClosed') }}
-                    </Badge>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span class="text-xs text-muted-foreground">
-              {{ t('agentPricing.batchModal.selectedCount', { count: batchSelectedIds.length }) }}
-            </span>
-            <div class="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                :disabled="batchSelectedIds.length === 0 || batchSaving"
-                @click="executeBatchExposure(false)"
-              >
-                {{ t('agentPricing.batchModal.disableSelected') }}
-              </Button>
-              <Button
-                variant="default"
-                size="sm"
-                :disabled="batchSelectedIds.length === 0 || batchSaving"
-                @click="executeBatchExposure(true)"
-              >
-                {{ t('agentPricing.batchModal.enableSelected') }}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </DialogScrollContent>
-    </Dialog>
-
-    <!-- Modal 3: 手动指定用户开通代理 -->
-    <Dialog v-model:open="showGrantModal">
-      <DialogScrollContent class="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{{ t('agentPricing.grantModal.title') }}</DialogTitle>
-        </DialogHeader>
-
-        <div class="space-y-4 py-2">
-          <div class="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs text-muted-foreground space-y-1">
-            <div class="font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-              <ShieldCheck class="h-4 w-4" />
-              <span>{{ t('agentPricing.grantModal.securityTitle') }}</span>
-            </div>
-            <p>{{ t('agentPricing.grantModal.securityDesc') }}</p>
-          </div>
-
-          <div class="space-y-1.5 relative">
-            <Label class="text-xs">{{ t('agentPricing.grantModal.targetUserLabel') }} *</Label>
-            <Input
-              v-model="grantForm.targetInput"
-              :placeholder="t('agentPricing.grantModal.targetUserPlaceholder')"
-              @update:model-value="
-                (v) => {
-                  const str = String(v ?? '')
-                  if (selectedGrantUser && selectedGrantUser.email !== str) {
-                    selectedGrantUser = null
-                  }
-                  debouncedGrantUserSearch(str)
-                }
-              "
-            />
-            <div
-              v-if="userCandidates.length > 0"
-              class="rounded-lg border bg-popover shadow-md max-h-48 overflow-y-auto divide-y text-xs"
-            >
-              <button
-                v-for="u in userCandidates"
-                :key="u.id"
-                type="button"
-                class="w-full px-3 py-2 text-left hover:bg-accent flex items-center justify-between gap-2"
-                @click="pickGrantCandidate(u)"
-              >
-                <div class="min-w-0">
-                  <div class="font-medium truncate">{{ u.email }}</div>
-                  <div class="text-[11px] text-muted-foreground">
-                    #{{ u.id }} · {{ u.display_name || '-' }}
-                  </div>
-                </div>
-                <span class="font-mono text-[11px] text-muted-foreground shrink-0">
-                  {{ t('agentPricing.grantModal.userBalance', { amount: u.wallet_balance ?? '0.00' }) }}
-                </span>
-              </button>
-            </div>
-            <p class="text-[11px] text-muted-foreground">
-              {{ t('agentPricing.grantModal.targetUserHint') }}
-            </p>
-          </div>
-
-          <div class="space-y-1.5">
-            <Label class="text-xs">{{ t('agentPricing.grantModal.tierLabel') }}</Label>
-            <Select v-model="grantForm.tierMode">
-              <SelectTrigger class="h-9 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__auto__">{{ t('apiCredentials.agentTier.auto') }}</SelectItem>
-                <SelectItem v-for="tier in activeTiers" :key="tier.id" :value="String(tier.id)">
-                  {{ t('apiCredentials.agentTier.lockedPrefix') }}{{ getLocalizedText(tier.name) }}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div class="space-y-1.5">
-            <Label class="text-xs">{{ t('agentPricing.grantModal.ipWhitelistLabel') }}</Label>
-            <Textarea
-              v-model="grantForm.ipText"
-              rows="3"
-              class="font-mono text-xs"
-              :placeholder="t('apiCredentials.ipWhitelist.placeholder')"
-            />
-            <p class="text-[11px] text-muted-foreground">
-              {{ t('agentPricing.grantModal.ipWhitelistHint') }}
-            </p>
-          </div>
-
-          <div class="flex justify-end gap-2 pt-2">
-            <Button variant="outline" @click="showGrantModal = false">{{ t('admin.common.cancel') }}</Button>
-            <Button :disabled="grantingAgent" @click="submitGrantAgent">
-              {{ t('agentPricing.grantModal.submitBtn') }}
-            </Button>
-          </div>
-        </div>
-      </DialogScrollContent>
-    </Dialog>
-
-    <!-- Modal 4: 代配公网出口 IP 白名单 -->
-    <Dialog v-model:open="showIPModal">
-      <DialogScrollContent class="max-w-md">
-        <DialogHeader>
-          <DialogTitle>{{ t('apiCredentials.columns.ipWhitelist') }}</DialogTitle>
-        </DialogHeader>
-        <div v-if="editingIPCred" class="space-y-3 text-xs">
-          <div class="text-muted-foreground">
-            {{ editingIPCred.email || `#${editingIPCred.user_id}` }}
-          </div>
-          <Textarea
-            v-model="editingIPText"
-            rows="4"
-            class="font-mono text-xs"
-            :placeholder="t('apiCredentials.ipWhitelist.placeholder')"
-          />
-          <div class="flex justify-end gap-2">
-            <Button variant="outline" size="sm" @click="showIPModal = false">{{ t('admin.common.cancel') }}</Button>
-            <Button size="sm" :disabled="savingIPModal" @click="submitIPWhitelistModal">
-              {{ t('apiCredentials.ipWhitelist.save') }}
-            </Button>
-          </div>
-        </div>
-      </DialogScrollContent>
-    </Dialog>
-
-    <!-- Modal 4B: 代理工作台公告配置 (Markdown + XSS Preview) -->
-    <Dialog v-model:open="showAnnouncementModal">
-      <DialogScrollContent class="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{{ t('agentPricing.policyCard.announcementModalTitle') }}</DialogTitle>
-        </DialogHeader>
-        <div class="space-y-4 text-xs">
-          <p class="text-muted-foreground">{{ t('agentPricing.policyCard.announcementModalDesc') }}</p>
-          <div class="flex items-center justify-between rounded-lg border bg-muted/20 px-3.5 py-2.5">
-            <span class="font-medium text-foreground">{{ t('agentPricing.policyCard.announcementEnableSwitch') }}</span>
-            <Switch v-model="policyForm.announcement_enabled" />
-          </div>
-          <div class="space-y-1.5">
-            <Label class="text-xs">{{ t('agentPricing.policyCard.announcementTitleLabel') }}</Label>
-            <Input
-              v-model="policyForm.announcement_title"
-              :placeholder="t('agentPricing.policyCard.announcementTitlePlaceholder')"
-            />
-          </div>
-          <div class="space-y-1.5">
-            <Label class="text-xs">{{ t('agentPricing.policyCard.announcementMarkdownLabel') }}</Label>
-            <Textarea
-              v-model="policyForm.announcement_markdown"
-              rows="6"
-              class="font-mono text-xs"
-              :placeholder="t('agentPricing.policyCard.announcementMarkdownPlaceholder')"
-            />
-          </div>
-          <div v-if="renderedAnnouncementHtml" class="space-y-1.5">
-            <Label class="text-xs text-muted-foreground">{{ t('agentPricing.policyCard.announcementPreviewLabel') }}</Label>
-            <div
-              class="rounded-lg border bg-muted/20 p-3.5 prose prose-sm dark:prose-invert max-w-none text-xs leading-relaxed"
-              v-html="renderedAnnouncementHtml"
-            />
-          </div>
-          <div class="flex justify-end gap-2 pt-1">
-            <Button variant="outline" size="sm" @click="showAnnouncementModal = false">
-              {{ t('admin.common.cancel') }}
-            </Button>
-            <Button size="sm" :disabled="policySaving" @click="handleSavePolicy">
-              <Save class="h-3.5 w-3.5 mr-1" />
-              {{ t('agentPricing.policyCard.save') }}
-            </Button>
-          </div>
-        </div>
-      </DialogScrollContent>
-    </Dialog>
-
-    <!-- Modal 4C: 代理超额直采单 (MTO) · 一键直发并录成本 -->
-    <Dialog v-model:open="showMtoModal">
-      <DialogScrollContent class="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{{ t('agentPricing.ops.mtoModalTitle') }}</DialogTitle>
-        </DialogHeader>
-        <div v-if="activeMtoOrder" class="space-y-4 text-xs">
-          <p class="text-muted-foreground">{{ t('agentPricing.ops.mtoModalDesc') }}</p>
-          <div class="rounded-lg border bg-muted/20 p-3 space-y-1 font-mono">
-            <div class="font-semibold text-foreground">
-              {{
-                t('agentPricing.ops.mtoOrderMeta', {
-                  orderNo: activeMtoOrder.order_no,
-                  qty: activeMtoOrder.quantity ?? 1,
-                  amount: activeMtoOrder.amount,
-                })
-              }}
-            </div>
-            <div class="text-muted-foreground">
-              {{ formatProductSpecLabel(activeMtoOrder.product_title, activeMtoOrder.spec_values) }} ·
-              {{ activeMtoOrder.agent_email }}
-            </div>
-          </div>
-          <div class="space-y-1.5">
-            <Label class="text-xs">{{ t('agentPricing.ops.mtoUnitCostLabel') }}</Label>
-            <Input
-              v-model="mtoForm.unit_cost"
-              type="number"
-              step="0.01"
-              min="0"
-              class="font-mono"
-              placeholder="0.00"
-            />
-            <p class="text-[11px] text-muted-foreground">{{ t('agentPricing.ops.mtoUnitCostHint') }}</p>
-          </div>
-          <div class="space-y-1.5">
-            <Label class="text-xs">
-              {{
-                t('agentPricing.ops.mtoPayloadLabel', {
-                  current: mtoPayloadLineCount,
-                  expected: activeMtoOrder.quantity ?? 1,
-                })
-              }}
-            </Label>
-            <Textarea
-              v-model="mtoForm.payload"
-              rows="8"
-              class="font-mono text-xs"
-              :placeholder="t('agentPricing.ops.mtoPayloadPlaceholder')"
-            />
-          </div>
-          <div class="flex justify-end gap-2 pt-1">
-            <Button variant="outline" size="sm" @click="showMtoModal = false">
-              {{ t('admin.common.cancel') }}
-            </Button>
-            <Button size="sm" :disabled="mtoSubmitting" @click="submitMtoDeliver">
-              <PackageCheck class="h-3.5 w-3.5 mr-1" />
-              {{ t('agentPricing.ops.mtoSubmitBtn') }}
-            </Button>
-          </div>
-        </div>
-      </DialogScrollContent>
-    </Dialog>
-
-    <!-- Modal 5: 单代理深度经营画像 (Agent Operations Profile) -->
-    <Dialog v-model:open="showProfileModal">
-      <DialogScrollContent class="max-w-3xl">
-        <DialogHeader>
-          <DialogTitle class="flex items-center justify-between gap-2 pr-6">
-            <span>{{ t('agentPricing.ops.drawerTitle') }}</span>
-            <a
-              v-if="profileDetail?.agent"
-              :href="agentOrdersLink(profileDetail.agent.user_id)"
-              class="text-xs font-normal text-primary hover:underline inline-flex items-center gap-1"
-            >
-              {{ t('agentPricing.ops.drawerViewAllOrders') }}
-            </a>
-          </DialogTitle>
-        </DialogHeader>
-
-        <TableSkeleton v-if="profileLoading" :rows="5" :columns="4" />
-        <div v-else-if="profileDetail" class="space-y-5 py-1 text-xs">
-          <!-- Agent Identity Strip -->
-          <div class="rounded-lg border bg-muted/20 p-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div class="space-y-0.5">
-              <div class="text-sm font-semibold text-foreground flex items-center gap-2">
-                <span>{{ profileDetail.agent.display_name || profileDetail.agent.email }}</span>
-                <Badge variant="secondary" class="text-[11px]">
-                  {{
-                    profileDetail.agent.effective_tier_id > 0
-                      ? getLocalizedText(profileDetail.agent.effective_tier_name)
-                      : '-'
-                  }}
-                </Badge>
-              </div>
-              <div class="text-muted-foreground font-mono">
-                UID #{{ profileDetail.agent.user_id }} · {{ profileDetail.agent.email }} · {{ profileDetail.agent.api_key }}
-              </div>
-            </div>
-            <div class="text-right font-mono text-muted-foreground">
-              {{
-                t('agentPricing.ops.drawerAllTimeHint', {
-                  amount: profileDetail.agent.all_time_net_gmv,
-                  count: profileDetail.agent.all_time_orders,
-                })
-              }}
-            </div>
-          </div>
-
-          <!-- 4 Mini KPI Cards (30D) -->
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div class="rounded-lg border p-2.5 space-y-1">
-              <div class="text-muted-foreground">{{ t('agentPricing.ops.drawer30dGmv') }}</div>
-              <div class="text-base font-bold font-mono">¥{{ profileDetail.net_gmv_30d }}</div>
-            </div>
-            <div class="rounded-lg border p-2.5 space-y-1">
-              <div class="text-muted-foreground">{{ t('agentPricing.ops.drawer30dProfit') }}</div>
-              <div class="text-base font-bold font-mono text-emerald-600 dark:text-emerald-400">
-                +¥{{ profileDetail.net_profit_30d }}
-              </div>
-            </div>
-            <div class="rounded-lg border p-2.5 space-y-1">
-              <div class="text-muted-foreground">{{ t('agentPricing.ops.drawer30dOrders') }}</div>
-              <div class="text-base font-bold font-mono">{{ profileDetail.orders_30d }}</div>
-            </div>
-            <div class="rounded-lg border p-2.5 space-y-1">
-              <div class="text-muted-foreground">{{ t('agentPricing.ops.drawerWallet') }}</div>
-              <div
-                class="text-base font-bold font-mono"
-                :class="profileDetail.agent.is_low_balance ? 'text-amber-600 dark:text-amber-400' : ''"
-              >
-                ¥{{ profileDetail.agent.wallet_balance }}
-              </div>
-            </div>
-          </div>
-
-          <!-- 14-Day Daily Bar Chart -->
-          <div class="rounded-lg border p-3 space-y-2.5">
-            <div class="font-semibold text-foreground">{{ t('agentPricing.ops.drawerTrendTitle') }}</div>
-            <div class="flex items-end gap-1.5 h-28 pt-2">
-              <div
-                v-for="pt in profileDetail.trend_14d"
-                :key="pt.date"
-                class="flex-1 min-w-0 flex flex-col items-center justify-end h-full gap-1 group"
-                :title="`${pt.date}: ¥${pt.net_gmv} (${pt.orders})`"
-              >
-                <div class="w-full flex-1 flex items-end justify-center">
-                  <div
-                    class="w-full max-w-[22px] rounded-t transition-all"
-                    :class="Number(pt.net_gmv) > 0 ? 'bg-sky-500 group-hover:bg-sky-400' : 'bg-muted'"
-                    :style="{
-                      height:
-                        Number(pt.net_gmv) > 0
-                          ? `${Math.max(10, Math.round((Number(pt.net_gmv) / profileTrendMaxGmv) * 100))}%`
-                          : '4px',
-                    }"
-                  />
-                </div>
-                <span class="font-mono text-[9px] text-muted-foreground truncate">{{ pt.date.slice(5) }}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 30-Day SKU Breakdown -->
-          <div class="rounded-lg border overflow-hidden">
-            <div class="px-3 py-2 border-b bg-muted/30 font-semibold text-foreground">
-              {{ t('agentPricing.ops.drawerSkuTitle') }}
-            </div>
-            <div v-if="!profileDetail.sku_breakdown?.length" class="py-6 text-center text-muted-foreground">
-              {{ t('agentPricing.ops.drawerSkuEmpty') }}
-            </div>
-            <div v-else class="overflow-x-auto">
-              <table class="w-full text-xs">
-                <thead class="border-b bg-muted/20 text-left text-muted-foreground">
-                  <tr>
-                    <th class="p-2.5">{{ t('agentPricing.ops.drawerColSku') }}</th>
-                    <th class="p-2.5">{{ t('agentPricing.ops.drawerColUnits') }}</th>
-                    <th class="p-2.5">{{ t('agentPricing.ops.drawerColAvgPrice') }}</th>
-                    <th class="p-2.5 text-right">{{ t('agentPricing.ops.drawerColGmvProfit') }}</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y">
-                  <tr v-for="sb in profileDetail.sku_breakdown" :key="sb.sku_id">
-                    <td class="p-2.5 font-medium">
-                      {{ formatProductSpecLabel(sb.product_title, sb.spec_values, sb.sku_code) }}
-                    </td>
-                    <td class="p-2.5 font-mono text-muted-foreground">
-                      {{ t('agentPricing.ops.topSkusUnits', { count: sb.units, total: sb.orders }) }}
-                    </td>
-                    <td class="p-2.5 font-mono">¥{{ sb.avg_unit_price }}</td>
-                    <td class="p-2.5 text-right font-mono">
-                      <span class="font-semibold">¥{{ sb.net_gmv }}</span>
-                      <span class="text-emerald-600 dark:text-emerald-400 ml-1.5">+¥{{ sb.net_profit }}</span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- Latest 10 API Agent Orders -->
-          <div class="rounded-lg border overflow-hidden">
-            <div class="px-3 py-2 border-b bg-muted/30 font-semibold text-foreground">
-              {{ t('agentPricing.ops.drawerRecentTitle') }}
-            </div>
-            <div v-if="!profileDetail.recent_orders?.length" class="py-6 text-center text-muted-foreground">
-              {{ t('agentPricing.ops.drawerRecentEmpty') }}
-            </div>
-            <div v-else class="divide-y">
-              <div
-                v-for="ro in profileDetail.recent_orders"
-                :key="ro.order_id"
-                class="px-3 py-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between hover:bg-muted/20"
-              >
-                <div class="min-w-0 space-y-0.5">
-                  <div class="flex items-center gap-2">
-                    <a
-                      :href="orderDetailLink(ro.order_id)"
-                      class="font-mono font-semibold text-primary hover:underline inline-flex items-center gap-0.5"
-                    >
-                      {{ ro.order_no }}
-                      <ExternalLink class="h-3 w-3" />
-                    </a>
-                    <span
-                      class="inline-flex items-center rounded border px-1.5 py-0 text-[10px]"
-                      :class="orderStatusClass(ro.status)"
-                    >
-                      {{ orderStatusLabel(t, ro.status) }}
-                    </span>
-                  </div>
-                  <div class="text-muted-foreground truncate">
-                    {{ formatProductSpecLabel(ro.product_title, ro.spec_values) }} ×{{ ro.quantity }}
-                    <template v-if="ro.downstream_order_no">
-                      · <span class="font-mono">{{ ro.downstream_order_no }}</span>
-                    </template>
-                  </div>
-                </div>
-                <div class="flex items-center gap-3 shrink-0 font-mono">
-                  <span class="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                    <span class="h-2 w-2 rounded-full" :class="callbackDotClass(ro.callback_status)" />
-                    {{ callbackStatusText(ro.callback_status) }}
-                  </span>
-                  <span class="font-semibold text-foreground">¥{{ ro.net_amount }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </DialogScrollContent>
-    </Dialog>
+    <AgentProfileModal
+      v-model:open="showProfileModal"
+      :credential-id="profileCredentialId"
+    />
   </div>
 </template>

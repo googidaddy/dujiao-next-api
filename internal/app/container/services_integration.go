@@ -46,8 +46,6 @@ import (
 	reconciliationqueue "github.com/dujiao-next/internal/modules/reconciliation/infrastructure/queueadapter"
 	reconciliationupstream "github.com/dujiao-next/internal/modules/reconciliation/infrastructure/upstreamreader"
 	siteconnectionapp "github.com/dujiao-next/internal/modules/siteconnection/application"
-	supplypoolapp "github.com/dujiao-next/internal/modules/supplypool/application"
-	supplypooladapters "github.com/dujiao-next/internal/modules/supplypool/infrastructure/adapters"
 	broadcastapp "github.com/dujiao-next/internal/modules/telegram/broadcast/application"
 	notifyapp "github.com/dujiao-next/internal/modules/telegram/notify/application"
 	notifybotapi "github.com/dujiao-next/internal/modules/telegram/notify/infrastructure/botapi"
@@ -73,9 +71,6 @@ func (c *Container) initIntegrationServices() {
 		notificationfeishu.New(),
 	)
 	c.ApiCredentialService = apicredentialapp.NewService(c.ApiCredentialRepo)
-	if c.SupplyPoolBridge != nil {
-		c.ApiCredentialService.SetPolicyProvider(c.SupplyPoolBridge)
-	}
 	c.SiteConnectionService = siteconnectionapp.NewService(c.SiteConnectionRepo, c.Config.App.SecretKey, "uploads")
 	mediaCore := contentapp.NewMediaService(
 		contentgormstore.NewMediaStore(gormdb.DB),
@@ -181,22 +176,7 @@ func (c *Container) initIntegrationServices() {
 		BotNotifier:        c.FulfillmentService,
 		Notifications:      procurementnotification.New(c.NotificationService),
 	})
-	if c.SupplyPoolBridge != nil {
-		c.SupplyPoolBridge.SetSettings(c.SettingService)
-		c.SupplyPoolBridge.SetDownstream(c.DownstreamCallbackService)
-		c.SupplyPoolBridge.SetBotNotifier(c.FulfillmentService)
-		c.SupplyPoolBridge.SetRefunder(supplypooladapters.NewRefundAdapter(c.OrderStore, c.OrderRefundService))
-	}
-	c.SupplyPoolService = supplypoolapp.NewService(supplypoolapp.Options{
-		Repository:  c.SupplyPoolRepo,
-		Connections: supplypooladapters.NewConnectionGateway(c.SiteConnectionService),
-		Catalog:     c.SupplyPoolBridge,
-		Delivery:    c.SupplyPoolBridge,
-		Queue:       supplypooladapters.NewTaskQueue(c.QueueClient),
-		Alerts:      supplypooladapters.NewAlertNotifier(c.NotificationService),
-		Settings:    c.SettingService,
-	})
-	c.OrderService.SetSupplyPoolService(c.SupplyPoolService)
+	c.initMaimenIntegrationExtensions()
 	c.ReconciliationService = reconciliationapp.NewService(reconciliationapp.Options{
 		Jobs: c.ReconciliationJobRepo, Items: c.ReconciliationItemRepo,
 		Procurements:  reconciliationprocurement.New(c.ProcurementOrderRepo),

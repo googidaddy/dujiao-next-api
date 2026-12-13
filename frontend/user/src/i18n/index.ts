@@ -1,6 +1,9 @@
 import { createI18n } from 'vue-i18n'
 // 默认语言（兜底语言）静态打包，其余语言按需动态加载
 import zhCN from './locales/zh-CN.json'
+import { mergeMaimenDefaultUserLocale, mergeMaimenLazyUserLocale } from '@/extensions/maimen/i18n'
+
+const mergedZhCN = mergeMaimenDefaultUserLocale(zhCN)
 
 const supportedLocales = ['zh-CN', 'zh-TW', 'en-US']
 
@@ -36,7 +39,7 @@ const i18n = createI18n({
     locale: 'zh-CN',
     fallbackLocale: 'zh-CN',
     // 键断言为 string，避免 locale 类型被收窄为 "zh-CN" 字面量（其余语言在运行时动态注入）
-    messages: { 'zh-CN': zhCN } as Record<string, typeof zhCN>,
+    messages: { 'zh-CN': mergedZhCN } as Record<string, typeof mergedZhCN>,
 })
 
 async function loadLocaleMessages(locale: string): Promise<void> {
@@ -44,7 +47,9 @@ async function loadLocaleMessages(locale: string): Promise<void> {
     const loader = localeLoaders[locale]
     if (!loader) return
     const messages = await loader()
-    i18n.global.setLocaleMessage(locale, (messages.default ?? messages) as any)
+    const raw = (messages.default ?? messages) as Record<string, unknown>
+    const merged = await mergeMaimenLazyUserLocale(locale, raw)
+    i18n.global.setLocaleMessage(locale, merged as any)
     loadedLocales.add(locale)
 }
 

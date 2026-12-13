@@ -1,0 +1,230 @@
+{
+  "common": {
+    "siteName": "麦门商店"
+  },
+  "home": {
+    "hero": {
+      "title": "麦门商店"
+    }
+  },
+  "about": {
+    "subtitle": "了解麦门商店",
+    "introduction": "麦门商店提供数字商品与订单服务。商品说明、交付方式和售后规则以商品页面为准。"
+  },
+  "personalCenter": {
+    "apiPanel": {
+      "apply": "立即自助开通",
+      "applying": "开通中...",
+      "reapply": "重新开通",
+      "applySuccess": "API 已自动开通！请立即复制保存下方一次性 Secret，并绑定服务器出口公网 IP。",
+      "applyFailed": "开通失败，请稍后重试。",
+      "copiedInline": "已复制",
+      "approvedNoticeTitle": "API 代理权限已开通！",
+      "approvedNoticeDesc": "您的 API 对接权限已就绪。请点击下方按钮生成您的 API Secret，生成后请立即复制保存。",
+      "viewApiDoc": "打开 API 文档",
+      "thresholdTitle": "累计消费或累计充值满 {amount} 即可自助一键开通",
+      "thresholdDesc": "满足任一指标即可立即自助开通并生成 API Key（距最快达标还差 {remaining}）。开通后凭证永久有效。",
+      "spentProgress": "累计消费进度",
+      "rechargeProgress": "累计充值进度",
+      "goRecharge": "前往钱包充值达标",
+      "ipWhitelistTitle": "服务器出口 IP 白名单",
+      "ipWhitelistBadgeLocked": "未配置 · 接口已锁定",
+      "ipWhitelistBadgeBound": "已绑定 {count} 个 IP",
+      "ipWhitelistDesc": "安全要求：调用采购 API 与自动充值 API 均须先绑定服务器出口公网 IP（支持单 IP 或 /24~/32 网段，最多 20 条，禁止 0.0.0.0/0 或内网地址）。",
+      "ipWhitelistAddCurrent": "+ 填入当前 IP ({ip})",
+      "ipWhitelistEmptyHint": "当前尚未绑定出口公网 IP，所有 API 接口请求将被拒绝（403 ip_whitelist_required）。",
+      "ipWhitelistPlaceholder": "输入公网 IPv4 / IPv6（多个可用逗号分隔），点击保存生效",
+      "ipWhitelistSave": "保存白名单",
+      "ipWhitelistSaving": "保存中...",
+      "ipWhitelistSaved": "IP 白名单已保存并实时生效。",
+      "ipWhitelistSaveFailed": "IP 白名单保存失败，请检查格式后重试。",
+      "ipWhitelistRemoveAria": "移除 IP {ip}",
+      "workspaceBannerTitle": "代理工作台（网页快捷拿货）",
+      "workspaceBannerDesc": "无需编写代码对接，支持网页一键扣余额提卡、双模式复制（纯卡密 / 卡密+中性激活网址）与批次验态。",
+      "workspaceOpenBtn": "立即进入代理工作台"
+    }
+  },
+  "auth": {
+    "common": {
+      "tutorialPrompt": "注册或登录遇到问题？",
+      "tutorialAction": "查看图文教程"
+    },
+    "register": {
+      "passwordHint": "至少 8 位，需包含大写字母、小写字母和数字",
+      "codeSpamHint": "未收到验证码？请查看垃圾邮件（Spam）",
+      "codeSentNotice": "若该邮箱已注册，验证码已发送至邮箱，请查收收件箱或垃圾邮件（Spam）。"
+    },
+    "forgot": {
+      "codeSentNotice": "若该邮箱已注册，验证码已发送至邮箱，请查收收件箱或垃圾邮件（Spam）。"
+    }
+  },
+  "payment": {
+    "fixed": {
+      "title": "USDT 付款",
+      "guide": "请核对网络，并按本页金额准确转账。",
+      "amountDue": "本次应付",
+      "fiatOnlineAmount": "商品在线金额（折算前）",
+      "exactAmountTip": "金额包含用于识别本次订单的尾数，请勿取整；请确保收款地址实际收到完整金额。",
+      "qrAlt": "本次 USDT 收款地址二维码",
+      "qrAddressOnly": "二维码仅包含收款地址，请在钱包中选择上方网络并填写精确金额。",
+      "copyAmount": "复制金额",
+      "contract": "代币合约",
+      "waitForConfirmation": "到账确认后自动更新订单，请勿重复付款。",
+      "latePayment": "过期后请勿转账。已转账但未更新、迟到或金额不符的款项，请联系商家人工核对。",
+      "doNotPay": "当前不提供付款信息，请暂勿转账，稍后刷新。",
+      "states": {
+        "preparing": "正在准备付款信息",
+        "paused": "USDT 付款暂时停用",
+        "expired": "本次付款已过期",
+        "closed": "本次付款已结束",
+        "unavailable": "暂时无法确认付款信息"
+      }
+    }
+  },
+  "agentWorkspace": {
+    "brandTitle": "代理工作台",
+    "nav": {
+      "catalog": "购买卡密",
+      "batches": "我的卡密 / 批次",
+      "more": "更多功能",
+      "recharge": "钱包充值",
+      "ledger": "资金流水",
+      "api": "API 接入",
+      "backStore": "返回商城"
+    },
+    "topBar": {
+      "balanceLabel": "可用购卡余额",
+      "tierLabel": "当前代理等级",
+      "tierUnmatched": "待定级",
+      "tierHelpAria": "查看四档代理等级门槛进度",
+      "announcementBtn": "平台公告",
+      "rechargeBtn": "+ 充值余额"
+    },
+    "locked": {
+      "title": "代理工作台尚未解锁",
+      "disabledDesc": "当前站点暂未开放网页代理工作台，请使用 API 对接方式调用。",
+      "desc": "累计净消费或净充值满 ¥{threshold} 并激活代理凭证后，即可解锁网页一键拿货与阶梯进货价。",
+      "spentLabel": "当前累计消费",
+      "rechargedLabel": "当前净充值",
+      "goActivateBtn": "前往 API 对接一键激活",
+      "goWalletBtn": "前往钱包充值"
+    },
+    "catalog": {
+      "filterAll": "全部商品",
+      "searchPlaceholder": "搜索商品简称...",
+      "empty": "当前暂无开放的代理拿货规格",
+      "retailLabel": "零售价",
+      "stockLabel": "库存 {count}",
+      "soldOut": "暂时缺货",
+      "buyBtn": "选择数量拿货"
+    },
+    "buyModal": {
+      "title": "确认提卡数量",
+      "unitPriceLabel": "当前代理单价",
+      "quantityLabel": "提卡张数",
+      "stockCapHint": "当前规格最高可提 {max} 张",
+      "totalLabel": "本次扣款合计",
+      "balanceAfterLabel": "当前可用余额 ¥{balance}",
+      "insufficientBalance": "可用余额不足，还差 ¥{shortage}",
+      "goRechargeBtn": "先去充值余额",
+      "confirmBtn": "确认扣款拿货",
+      "submittingBtn": "正在处理...",
+      "nonWithdrawableHint": "通过钱包余额即时结算（购卡余额仅限站内消费，不支持提现）"
+    },
+    "batches": {
+      "title": "我的卡密 / 批次",
+      "filterAll": "全部记录",
+      "filterDelivered": "已出卡",
+      "filterProcessing": "正在处理发货...",
+      "statusDelivered": "已出卡",
+      "statusProcessing": "正在处理发货...",
+      "statusRefunded": "已退款",
+      "statusCanceled": "已取消",
+      "empty": "暂无拿货批次记录",
+      "qtyUnit": "{count} 张",
+      "viewCardsBtn": "提取卡密",
+      "processingHint": "订单已受理，完成后将在此处直接展示整批卡密",
+      "drawerTitle": "批次卡密提取",
+      "copyPureBtn": "复制纯卡密",
+      "copyWithUrlBtn": "复制卡密 + 激活网址",
+      "exportPureTxtBtn": "导出纯卡密 TXT",
+      "checkStatusBtn": "查激活状态",
+      "checkingStatusBtn": "查询中...",
+      "activationUrlLabel": "激活网址",
+      "copiedPure": "已复制 {count} 张纯卡密（可直接导入发卡网）",
+      "copiedWithUrl": "已复制 {count} 张卡密及激活网址",
+      "cdkUnused": "未激活",
+      "cdkProcessing": "充值中",
+      "cdkUsed": "已激活",
+      "cdkFailed": "异常"
+    },
+    "apiSyncNotice": "本页面与商城「个人中心 → API 对接」信息实时同步（含 API Key、IP 白名单及启用状态）。",
+    "recharge": {
+      "title": "钱包余额充值",
+      "subtitle": "单笔最低 ¥100 起充，仅支持整数金额，支持支付宝与链上核验 USDT 实时入账。",
+      "nonWithdrawableNotice": "充值实时到账，仅限代理拿货与站内消费结算，不支持余额提现。",
+      "amountLabel": "充值金额 (CNY · 整数)",
+      "amountPlaceholder": "请输入 100 及以上整数金额",
+      "minAmountHint": "单笔最低 ¥100 起充，请输入不小于 100 的整数金额",
+      "channelLabel": "选择支付方式",
+      "channelLoading": "正在加载支付渠道...",
+      "noChannels": "当前金额暂无可用支付方式",
+      "channelTagUsdt": "链上核验 · 自动入账",
+      "channelTagFiat": "即时到账",
+      "summaryTitle": "充值结算明细",
+      "summaryCurrentBalance": "当前可用余额",
+      "summaryPrincipal": "本次到账本金",
+      "summaryChannel": "已选支付方式",
+      "summaryChannelUnselected": "待选择",
+      "summaryFee": "通道手续费",
+      "summaryFeeFree": "¥0.00（免手续费）",
+      "summaryPayable": "本次应付总额",
+      "feeHint": "通道手续费：{fee}",
+      "submitBtn": "立即前往支付",
+      "submittingBtn": "创建支付单中...",
+      "historyTitle": "充值记录",
+      "historyEmpty": "暂无钱包充值记录",
+      "colNo": "充值单号",
+      "colAmount": "到账金额",
+      "colPayable": "实付金额",
+      "colStatus": "状态",
+      "colTime": "时间",
+      "statusSuccess": "已到账",
+      "statusPending": "待支付",
+      "statusFailed": "未完成"
+    },
+    "ledger": {
+      "title": "钱包资金流水",
+      "empty": "暂无资金变动记录",
+      "colTime": "时间",
+      "colType": "类型",
+      "colDirection": "方向",
+      "colAmount": "变动金额",
+      "colAfter": "变动后余额",
+      "colRemark": "关联单号 / 说明",
+      "dirIn": "入账",
+      "dirOut": "扣款"
+    },
+    "tierModal": {
+      "title": "代理等级权益阶梯门槛",
+      "desc": "累计净消费或累计净充值任一达标即自动晋升至对应代理等级，享受更优阶梯进货价。",
+      "currentMetrics": "当前累计消费 ¥{spent} · 累计净充值 ¥{recharged}",
+      "thresholdMeta": "消费满 ¥{spend} 或 充值满 ¥{recharge}",
+      "reached": "已达标",
+      "currentBadge": "当前等级",
+      "maxTierHint": "您已解锁最高黑钻代理等级",
+      "nextTierHint": "距晋升「{tier}」还差 ¥{remaining}（当前进度 {pct}%）"
+    },
+    "announcement": {
+      "titleFallback": "平台重要公告",
+      "muteTodayBtn": "今日不再提醒",
+      "muteForeverBtn": "本条不再提醒",
+      "closeBtn": "我知道了"
+    },
+    "pagination": {
+      "prev": "上一页",
+      "next": "下一页",
+      "pageInfo": "第 {page} / {total} 页"
+    }
+  }
+}

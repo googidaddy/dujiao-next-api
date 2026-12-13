@@ -95,9 +95,14 @@ test('user locale files define all new apiPanel threshold and doc keys in zh-CN,
     'ipWhitelistRemoveAria',
   ]
   for (const loc of ['zh-CN', 'zh-TW', 'en-US']) {
-    const jsonPath = resolve(import.meta.dirname, `../src/i18n/locales/${loc}.json`)
-    const parsed = JSON.parse(readFileSync(jsonPath, 'utf-8'))
-    const apiPanel = parsed?.personalCenter?.apiPanel || {}
+    const baseJsonPath = resolve(import.meta.dirname, `../src/i18n/locales/${loc}.json`)
+    const extJsonPath = resolve(import.meta.dirname, `../src/extensions/maimen/locales/${loc}.json`)
+    const baseParsed = JSON.parse(readFileSync(baseJsonPath, 'utf-8'))
+    const extParsed = JSON.parse(readFileSync(extJsonPath, 'utf-8'))
+    const apiPanel = {
+      ...(baseParsed?.personalCenter?.apiPanel || {}),
+      ...(extParsed?.personalCenter?.apiPanel || {}),
+    }
     for (const k of requiredKeys) {
       assert.equal(typeof apiPanel[k], 'string', `missing personalCenter.apiPanel.${k} in ${loc}`)
       assert.ok(apiPanel[k].trim().length > 0, `empty personalCenter.apiPanel.${k} in ${loc}`)
