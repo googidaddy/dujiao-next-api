@@ -13,6 +13,7 @@ import (
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 
 	"github.com/dujiao-next/internal/app/container"
+	"github.com/dujiao-next/internal/constants"
 	productapplication "github.com/dujiao-next/internal/modules/catalog/product/application"
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
 	"github.com/dujiao-next/internal/modules/catalog/product/manualform"
@@ -53,6 +54,15 @@ type productServiceAdapter struct {
 
 func (a productServiceAdapter) ListForUpstreamSync(updatedAfter *time.Time, includeInactive bool, page, pageSize int) ([]productdomain.Product, int64, error) {
 	return a.products.ListForUpstreamSync(updatedAfter, includeInactive, page, pageSize)
+}
+
+func (a productServiceAdapter) ListInternalAutoWarehouse(includeInactive bool, page, pageSize int) ([]productdomain.Product, int64, error) {
+	var isActive *bool
+	if !includeInactive {
+		t := true
+		isActive = &t
+	}
+	return a.products.ListAdmin("", "", constants.FulfillmentTypeAuto, "", nil, isActive, 0, page, pageSize)
 }
 
 func (a productServiceAdapter) ApplyAutoStockCounts(products []productdomain.Product) error {

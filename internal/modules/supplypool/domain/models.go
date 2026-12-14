@@ -165,6 +165,21 @@ func IsSupplyPoolDownstreamOrderNo(downstreamOrderNo string) bool {
 	return strings.HasPrefix(strings.TrimSpace(downstreamOrderNo), LegDownstreamOrderPrefix)
 }
 
+// IsInternalWarehouseBridgeEmail 识别同宿主机双商城共享主仓的内部桥接服务账号（internal-sync-*@system.local）。
+// 该保留域账号仅允许超级管理员在内网创建并绑定容器内网连接，不计入外部代理流水，并允许跨站拉取未向外部代理开放的 auto 规格（如含普票规格）。
+func IsInternalWarehouseBridgeEmail(email string) bool {
+	norm := strings.ToLower(strings.TrimSpace(email))
+	return strings.HasPrefix(norm, "internal-sync-") && strings.HasSuffix(norm, "@system.local")
+}
+
+// ResolveInternalWarehouseTransferPrice 计算内部共享主仓划拨单价：优先按主仓规格基准成本平价划拨，零成本规格使用 0.01 名义凭证价。
+func ResolveInternalWarehouseTransferPrice(costPrice decimal.Decimal) decimal.Decimal {
+	if costPrice.IsPositive() {
+		return costPrice.Round(2)
+	}
+	return decimal.RequireFromString("0.01")
+}
+
 // MergePayloads 将本地尾货、多个上游分片及人工补录的卡密按行清洗并合并为单一交付载荷。
 func MergePayloads(segments ...string) (merged string, lineCount int) {
 	var lines []string

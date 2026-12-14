@@ -11,6 +11,7 @@ import (
 	"github.com/dujiao-next/internal/logger"
 	domaincatalog "github.com/dujiao-next/internal/modules/catalog"
 	memberlevelapp "github.com/dujiao-next/internal/modules/memberlevel/application"
+	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/jsonslice"
@@ -19,6 +20,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 )
+
+type internalAutoWarehouseLister interface {
+	ListInternalAutoWarehouse(includeInactive bool, page, pageSize int) ([]productdomain.Product, int64, error)
+}
 
 // upstreamCategory 上游分类响应格式
 type upstreamCategory struct {
@@ -109,7 +114,28 @@ func (h *Handler) ListProducts(c *gin.Context) {
 		}
 	}
 
-	products, total, err := h.Products.ListForUpstreamSync(updatedAfter, includeInactive, page, pageSize)
+	// 获取下游代理用户与凭证上下文（严格走独立代理阶梯定价，不混入站内零售会员等级）
+	userID := getUpstreamUserID(c)
+	credentialID := getUpstreamCredentialID(c)
+	isInternalBridge := false
+	if userID > 0 && h.Users != nil {
+		if u, uErr := h.Users.GetByID(userID); uErr == nil && u != nil {
+			isInternalBridge = supplypooldomain.IsInternalWarehouseBridgeEmail(u.Email)
+		}
+	}
+
+	var products []productdomain.Product
+	var total int64
+	var err error
+	if isInternalBridge {
+		if lister, ok := h.Products.(internalAutoWarehouseLister); ok {
+			products, total, err = lister.ListInternalAutoWarehouse(includeInactive, page, pageSize)
+		} else {
+			products, total, err = h.Products.ListForUpstreamSync(updatedAfter, includeInactive, page, pageSize)
+		}
+	} else {
+		products, total, err = h.Products.ListForUpstreamSync(updatedAfter, includeInactive, page, pageSize)
+	}
 	if err != nil {
 		logger.Errorw("upstream_list_products_failed", "error", err)
 		errorResponse(c, http.StatusInternalServerError, "internal_error", "failed to list products")
@@ -124,10 +150,6 @@ func (h *Handler) ListProducts(c *gin.Context) {
 	// 补充上游对接商品的 SKU 库存
 	h.applyUpstreamStockToProducts(products)
 
-	// 获取下游代理用户与凭证上下文（严格走独立代理阶梯定价，不混入站内零售会员等级）
-	userID := getUpstreamUserID(c)
-	credentialID := getUpstreamCredentialID(c)
-
 	// 批量解析映射商品的真实交付类型
 	fulfillmentTypeMap := h.resolveEffectiveFulfillmentTypes(products)
 
@@ -136,7 +158,42 @@ func (h *Handler) ListProducts(c *gin.Context) {
 
 	items := make([]upstreamProduct, 0, len(products))
 	for _, p := range products {
-		items = append(items, h.toUpstreamProductWithMemberPrice(p, priceBook, userID, credentialID, fulfillmentTypeMap))
+		targetProd := p
+		if isInternalBridge && targetProd.FulfillmentType == constants.FulfillmentTypeAuto {
+			// 内部共享主仓同步：开放主仓全部已启用 auto 规格（不因外部代理白名单开关隐藏含普票等内部共享规格）
+			targetProd.UpstreamEnabled = true
+			targetProd.SKUs = append([]productdomain.ProductSKU(nil), p.SKUs...)
+			for idx := range targetProd.SKUs {
+				if targetProd.SKUs[idx].IsActive {
+					targetProd.SKUs[idx].UpstreamEnabled = true
+				}
+			}
+		}
+		item := h.toUpstreamProductWithMemberPrice(targetProd, priceBook, userID, credentialID, fulfillmentTypeMap)
+		if isInternalBridge && p.FulfillmentType == constants.FulfillmentTypeAuto {
+			skuCostMap := make(map[uint]decimal.Decimal, len(p.SKUs))
+			for _, rawSKU := range p.SKUs {
+				skuCostMap[rawSKU.ID] = supplypooldomain.ResolveInternalWarehouseTransferPrice(rawSKU.CostPriceAmount.Decimal)
+			}
+			var minTransfer *decimal.Decimal
+			for idx := range item.SKUs {
+				if tp, ok := skuCostMap[item.SKUs[idx].ID]; ok {
+					tpStr := money.FromDecimal(tp).StringFixed(2)
+					item.SKUs[idx].MemberPrice = tpStr
+					item.SKUs[idx].PriceAmount = tpStr
+					if minTransfer == nil || tp.LessThan(*minTransfer) {
+						cp := tp
+						minTransfer = &cp
+					}
+				}
+			}
+			if minTransfer != nil {
+				tpStr := money.FromDecimal(*minTransfer).StringFixed(2)
+				item.MemberPrice = tpStr
+				item.PriceAmount = tpStr
+			}
+		}
+		items = append(items, item)
 	}
 
 	successResponse(c, gin.H{
@@ -169,8 +226,17 @@ func (h *Handler) GetProduct(c *gin.Context) {
 		return
 	}
 
-	// 未开启 API 代理暴露白名单的商品对下游完全隐身（同时触发已同步过的下游自动下架）
-	if !product.UpstreamEnabled {
+	userID := getUpstreamUserID(c)
+	credentialID := getUpstreamCredentialID(c)
+	isInternalBridge := false
+	if userID > 0 && h.Users != nil {
+		if u, uErr := h.Users.GetByID(userID); uErr == nil && u != nil {
+			isInternalBridge = supplypooldomain.IsInternalWarehouseBridgeEmail(u.Email)
+		}
+	}
+
+	// 未开启 API 代理暴露白名单的商品对外部下游完全隐身（内部共享主仓桥接账号允许读取 auto 商品）
+	if !product.UpstreamEnabled && !(isInternalBridge && product.FulfillmentType == constants.FulfillmentTypeAuto) {
 		errorResponse(c, http.StatusNotFound, "product_not_found", "product not found")
 		return
 	}
@@ -187,15 +253,46 @@ func (h *Handler) GetProduct(c *gin.Context) {
 	// 补充上游对接商品的 SKU 库存
 	h.applyUpstreamStockToProducts(products)
 
-	userID := getUpstreamUserID(c)
-	credentialID := getUpstreamCredentialID(c)
-
 	// 解析映射商品的真实交付类型
 	fulfillmentTypeMap := h.resolveEffectiveFulfillmentTypes(products)
 
+	targetProd := products[0]
+	if isInternalBridge && targetProd.FulfillmentType == constants.FulfillmentTypeAuto {
+		targetProd.UpstreamEnabled = true
+		for idx := range targetProd.SKUs {
+			if targetProd.SKUs[idx].IsActive {
+				targetProd.SKUs[idx].UpstreamEnabled = true
+			}
+		}
+	}
+	item := h.toUpstreamProductWithMemberPrice(targetProd, h.loadUserPriceBook(userID), userID, credentialID, fulfillmentTypeMap)
+	if isInternalBridge && products[0].FulfillmentType == constants.FulfillmentTypeAuto {
+		skuCostMap := make(map[uint]decimal.Decimal, len(products[0].SKUs))
+		for _, rawSKU := range products[0].SKUs {
+			skuCostMap[rawSKU.ID] = supplypooldomain.ResolveInternalWarehouseTransferPrice(rawSKU.CostPriceAmount.Decimal)
+		}
+		var minTransfer *decimal.Decimal
+		for idx := range item.SKUs {
+			if tp, ok := skuCostMap[item.SKUs[idx].ID]; ok {
+				tpStr := money.FromDecimal(tp).StringFixed(2)
+				item.SKUs[idx].MemberPrice = tpStr
+				item.SKUs[idx].PriceAmount = tpStr
+				if minTransfer == nil || tp.LessThan(*minTransfer) {
+					cp := tp
+					minTransfer = &cp
+				}
+			}
+		}
+		if minTransfer != nil {
+			tpStr := money.FromDecimal(*minTransfer).StringFixed(2)
+			item.MemberPrice = tpStr
+			item.PriceAmount = tpStr
+		}
+	}
+
 	successResponse(c, gin.H{
 		"ok":      true,
-		"product": h.toUpstreamProductWithMemberPrice(products[0], h.loadUserPriceBook(userID), userID, credentialID, fulfillmentTypeMap),
+		"product": item,
 	})
 }
 

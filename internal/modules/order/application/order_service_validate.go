@@ -21,6 +21,7 @@ import (
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
 	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
+	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/jsonslice"
 	"github.com/dujiao-next/internal/shared/money"
@@ -104,6 +105,12 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 	if manualFormData == nil {
 		manualFormData = map[string]jsonmap.JSON{}
 	}
+	isInternalBridge := false
+	if input.IsUpstreamAPIOrder && input.UserID > 0 && s.userRepo != nil {
+		if u, uErr := s.userRepo.GetByID(input.UserID); uErr == nil && u != nil {
+			isInternalBridge = supplypooldomain.IsInternalWarehouseBridgeEmail(u.Email)
+		}
+	}
 	for _, item := range mergedItems {
 		if item.ProductID == 0 || item.Quantity <= 0 {
 			return nil, ErrInvalidOrderItem
@@ -115,7 +122,8 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		if product == nil || !product.IsActive {
 			return nil, ErrProductNotAvailable
 		}
-		if input.IsUpstreamAPIOrder && !product.UpstreamEnabled {
+		allowInternalAuto := isInternalBridge && strings.TrimSpace(product.FulfillmentType) == constants.FulfillmentTypeAuto
+		if input.IsUpstreamAPIOrder && !product.UpstreamEnabled && !allowInternalAuto {
 			return nil, ErrProductNotAvailable
 		}
 		if err := productdomain.ValidatePurchaseQuantity(product, item.Quantity); err != nil {
@@ -132,7 +140,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		if err != nil {
 			return nil, err
 		}
-		if input.IsUpstreamAPIOrder && !sku.UpstreamEnabled {
+		if input.IsUpstreamAPIOrder && !sku.UpstreamEnabled && !allowInternalAuto {
 			return nil, ErrProductSKUInvalid
 		}
 
@@ -158,8 +166,12 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		var agentPriceSource string
 
 		if input.IsUpstreamAPIOrder {
-			// API 代理订单：不享受站内零售活动价、数量批发价或会员等级折扣，严格走「用户专属价 > 独立代理阶梯价 > 零售基准价」
-			if s.supplyPoolService != nil {
+			if allowInternalAuto {
+				// 内部共享主仓划拨单：按主仓规格基准成本平价结算（零成本规格按 0.01 名义凭证价）
+				unitPriceAmount = supplypooldomain.ResolveInternalWarehouseTransferPrice(sku.CostPriceAmount.Decimal)
+				agentPriceSource = "internal_warehouse"
+			} else if s.supplyPoolService != nil {
+				// API 代理订单：不享受站内零售活动价、数量批发价或会员等级折扣，严格走「用户专属价 > 独立代理阶梯价 > 零售基准价」
 				unitPriceAmount, agentTierID, agentTierName, agentPriceSource = s.supplyPoolService.ResolveAgentOrderPrice(
 					input.UserID,
 					input.ApiCredentialID,

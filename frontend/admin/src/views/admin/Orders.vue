@@ -425,7 +425,7 @@ watch(
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.status') }}</TableHead>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.createdAt') }}</TableHead>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.updatedAt') }}</TableHead>
-            <TableHead class="px-4 py-3 min-w-[140px] text-right sticky right-0 bg-muted/40 z-10">{{ t('admin.orders.table.action') }}</TableHead>
+            <TableHead class="px-4 py-3 min-w-[215px] text-right sticky right-0 bg-muted/40 z-10">{{ t('admin.orders.table.action') }}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody class="divide-y divide-border">
@@ -556,37 +556,42 @@ watch(
             </TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{{ formatDate(order.created_at) }}</TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{{ formatDate(order.updated_at) }}</TableCell>
-            <TableCell class="min-w-[140px] px-4 py-3 sticky right-0 bg-card z-10">
-              <div class="flex flex-wrap items-center justify-end gap-1.5">
-                <Select v-if="canUpdateStatus(order)" v-model="statusEdits[order.id]">
-                  <SelectTrigger class="h-7 w-[130px] text-xs">
-                    <SelectValue :placeholder="t('admin.orders.filterStatusAll')" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="pending_payment">{{ t('order.status.pending_payment') }}</SelectItem>
-                    <SelectItem value="paid">{{ t('order.status.paid') }}</SelectItem>
-                    <SelectItem value="fulfilling">{{ t('order.status.fulfilling') }}</SelectItem>
-                    <SelectItem value="partially_delivered">{{ t('order.status.partially_delivered') }}</SelectItem>
-                    <SelectItem value="partially_refunded">{{ t('order.status.partially_refunded') }}</SelectItem>
-                    <SelectItem value="delivered">{{ t('order.status.delivered') }}</SelectItem>
-                    <SelectItem value="completed">{{ t('order.status.completed') }}</SelectItem>
-                    <SelectItem v-if="order.status === 'pending_payment'" value="canceled">{{ t('order.status.canceled') }}</SelectItem>
-                    <SelectItem value="refunded">{{ t('order.status.refunded') }}</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Button v-if="canUpdateStatus(order)" size="xs" variant="outline" @click="updateStatus(order)">
-                  {{ t('admin.orders.update') }}
-                </Button>
-                <Button v-if="canCreateFulfillment(order)" size="xs" variant="secondary" @click="openFulfillment(order)">
-                  {{ t('admin.orders.fulfillmentCreate') }}
-                </Button>
-                <Button v-if="order.status === 'delivered'" size="xs" variant="outline" @click="markCompleted(order)">
-                  {{ t('admin.orders.markCompleted') }}
-                </Button>
-                <Button size="xs" variant="outline" @click="openDetail(order)">
-                  {{ t('admin.orders.view') }}
-                </Button>
-                <MaimenOrderActions :order="order" @updated="fetchOrders(pagination.page, { preserveRows: true })" />
+            <TableCell class="min-w-[215px] px-4 py-3 sticky right-0 bg-card z-10">
+              <div class="flex flex-col items-end gap-1.5">
+                <div v-if="canUpdateStatus(order)" class="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                  <Select v-model="statusEdits[order.id]">
+                    <SelectTrigger class="h-7 w-[124px] text-xs">
+                      <SelectValue :placeholder="t('admin.orders.filterStatusAll')" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="pending_payment">{{ t('order.status.pending_payment') }}</SelectItem>
+                      <SelectItem value="paid">{{ t('order.status.paid') }}</SelectItem>
+                      <SelectItem value="fulfilling">{{ t('order.status.fulfilling') }}</SelectItem>
+                      <SelectItem value="partially_delivered">{{ t('order.status.partially_delivered') }}</SelectItem>
+                      <SelectItem value="partially_refunded">{{ t('order.status.partially_refunded') }}</SelectItem>
+                      <SelectItem value="delivered">{{ t('order.status.delivered') }}</SelectItem>
+                      <SelectItem value="completed">{{ t('order.status.completed') }}</SelectItem>
+                      <SelectItem v-if="order.status === 'pending_payment'" value="canceled">{{ t('order.status.canceled') }}</SelectItem>
+                      <SelectItem value="refunded">{{ t('order.status.refunded') }}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button size="xs" variant="outline" @click="updateStatus(order)">
+                    {{ t('admin.orders.update') }}
+                  </Button>
+                </div>
+                <div class="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                  <Button v-if="canCreateFulfillment(order)" size="xs" variant="secondary" @click="openFulfillment(order)">
+                    {{ t('admin.orders.fulfillmentCreate') }}
+                  </Button>
+                  <Button v-if="order.status === 'delivered'" size="xs" variant="outline" @click="markCompleted(order)">
+                    {{ t('admin.orders.markCompleted') }}
+                  </Button>
+                  <MaimenOrderActions
+                    :order="order"
+                    @view="openDetail(order)"
+                    @updated="fetchOrders(pagination.page, { preserveRows: true })"
+                  />
+                </div>
               </div>
             </TableCell>
           </TableRow>

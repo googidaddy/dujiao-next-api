@@ -390,8 +390,8 @@ func (s *Service) recalculateAgentTierPricesForSKU(localSKUID uint, anchorCost d
 		return
 	}
 	baseCost := anchorCost
-	if baseCost.LessThanOrEqual(decimal.Zero) {
-		if sku, sErr := s.catalog.GetSKUByID(localSKUID); sErr == nil && sku != nil {
+	if baseCost.LessThanOrEqual(decimal.RequireFromString("0.05")) {
+		if sku, sErr := s.catalog.GetSKUByID(localSKUID); sErr == nil && sku != nil && sku.CostPriceAmount.Decimal.GreaterThan(baseCost) {
 			baseCost = sku.CostPriceAmount.Decimal
 		}
 	}

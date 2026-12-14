@@ -18,7 +18,8 @@ import (
 )
 
 var legPollSchedule = []time.Duration{
-	20 * time.Second, 30 * time.Second,
+	2 * time.Second, 5 * time.Second,
+	15 * time.Second, 30 * time.Second,
 	1 * time.Minute, 2 * time.Minute,
 	5 * time.Minute, 10 * time.Minute,
 }
@@ -147,7 +148,11 @@ func (s *Service) SubmitLeg(legID uint) error {
 	}
 
 	if s.queue != nil {
-		_ = s.queue.EnqueueLegPoll(leg.ID, 20*time.Second)
+		initialPollDelay := 3 * time.Second
+		if strings.TrimSpace(connInfo.CallbackURL) == "" {
+			initialPollDelay = 350 * time.Millisecond
+		}
+		_ = s.queue.EnqueueLegPoll(leg.ID, initialPollDelay)
 	}
 	return nil
 }

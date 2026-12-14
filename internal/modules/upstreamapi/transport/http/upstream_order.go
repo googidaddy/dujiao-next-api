@@ -12,6 +12,7 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/logger"
 	downstreamcallbackdomain "github.com/dujiao-next/internal/modules/downstreamcallback/domain"
+	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	"github.com/dujiao-next/internal/platform/http/ginutil"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 
@@ -94,22 +95,40 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 		}
 	}
 
+	isInternalBridge := false
+	if h.Users != nil {
+		if u, uErr := h.Users.GetByID(userID); uErr == nil && u != nil {
+			isInternalBridge = supplypooldomain.IsInternalWarehouseBridgeEmail(u.Email)
+		}
+	}
+
 	// 查找 SKU 获取所属商品 ID
 	sku, err := h.SKUs.GetByID(req.SKUID)
 	if err != nil || sku == nil {
 		errorResponse(c, http.StatusBadRequest, "sku_unavailable", "sku not found")
 		return
 	}
-	if !sku.IsActive || !sku.UpstreamEnabled {
+	if !sku.IsActive {
 		errorResponse(c, http.StatusBadRequest, "sku_unavailable", "sku is not active")
 		return
 	}
 
-	// 验证商品是否上架且已开启 API 暴露白名单
+	// 验证商品是否上架且已开启 API 暴露白名单（内部共享主仓桥接账号允许扣减主仓全部 auto 规格）
 	product, err := h.ProductRepository.GetByID(fmt.Sprintf("%d", sku.ProductID))
-	if err != nil || product == nil || !product.IsActive || !product.UpstreamEnabled {
+	if err != nil || product == nil || !product.IsActive {
 		errorResponse(c, http.StatusBadRequest, "product_unavailable", "product is not available")
 		return
+	}
+	allowInternalAuto := isInternalBridge && product.FulfillmentType == constants.FulfillmentTypeAuto
+	if !allowInternalAuto {
+		if !sku.UpstreamEnabled {
+			errorResponse(c, http.StatusBadRequest, "sku_unavailable", "sku is not active")
+			return
+		}
+		if !product.UpstreamEnabled {
+			errorResponse(c, http.StatusBadRequest, "product_unavailable", "product is not available")
+			return
+		}
 	}
 
 	// 前置钱包零余额拦截：防止 0 余额测试号或耗尽余额凭证在扣款前短暂锁定卡密/库存或刷写未支付取消单

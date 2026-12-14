@@ -12,17 +12,22 @@ describe('Maimen 2026 decoupled extension module & Orders anti-misclick contract
     expect(ordersVue).not.toContain('openCostOverride')
   })
 
-  it('isolates manual-refund & cost-override inside spaced Popover MoreHorizontal menu', () => {
+  it('integrates view & after-sales inside unified Split Button [查看详情 | ▾] without dangling wrap', () => {
+    const ordersVue = readFileSync(resolve(__dirname, '../../views/admin/Orders.vue'), 'utf-8')
+    expect(ordersVue).toContain('whitespace-nowrap')
+    expect(ordersVue).toContain('@view="openDetail(order)"')
+
     const actionsVue = readFileSync(
       resolve(__dirname, './components/MaimenOrderActions.vue'),
       'utf-8',
     )
     expect(actionsVue).toContain('PopoverTrigger')
-    expect(actionsVue).toContain('MoreHorizontal')
-    expect(actionsVue).toContain('border-l')
+    expect(actionsVue).toContain('ChevronDown')
+    expect(actionsVue).toContain('border-l border-input')
     expect(actionsVue).toContain('min-h-9')
     expect(actionsVue).toContain('线下标退')
     expect(actionsVue).toContain('换卡 / 改成本')
+    expect(actionsVue).not.toContain('MoreHorizontal')
   })
 
   it('extracts batch cost pills & modal cleanly out of CardSecrets.vue', () => {

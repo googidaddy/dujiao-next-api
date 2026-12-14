@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { MoreHorizontal, ReceiptText, RefreshCw } from 'lucide-vue-next'
+import { ChevronDown, ReceiptText, RefreshCw } from 'lucide-vue-next'
 import { adminAPI } from '@/api/admin'
 import type { AdminOrder, AdminProduct, AdminProductSKU } from '@/api/types'
 import { Button } from '@/components/ui/button'
@@ -28,10 +28,11 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  (e: 'view'): void
   (e: 'updated'): void
 }>()
 
-const { locale } = useI18n()
+const { t, locale } = useI18n()
 const menuOpen = ref(false)
 
 const refundableRemaining = computed(() => {
@@ -251,22 +252,39 @@ const submitCostOverride = async (clearOverride = false) => {
 </script>
 
 <template>
-  <div
-    v-if="hasAnyAction"
-    class="ml-1.5 pl-2 border-l border-border/70 inline-flex items-center"
+  <Button
+    v-if="!hasAnyAction"
+    size="xs"
+    variant="outline"
+    @click="emit('view')"
   >
+    {{ t('admin.orders.view') }}
+  </Button>
+
+  <div
+    v-else
+    class="inline-flex h-7 items-center rounded border border-input bg-background shadow-sm overflow-hidden shrink-0"
+  >
+    <button
+      type="button"
+      class="inline-flex h-full items-center justify-center px-2 text-sm font-medium text-foreground hover:bg-accent hover:text-accent-foreground transition-colors whitespace-nowrap focus-visible:outline-none"
+      @click="emit('view')"
+    >
+      {{ t('admin.orders.view') }}
+    </button>
     <Popover v-model:open="menuOpen">
       <PopoverTrigger as-child>
-        <Button
+        <button
           type="button"
-          size="xs"
-          variant="ghost"
-          class="h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-muted/70"
-          title="售后记账操作（防误触菜单）"
-          aria-label="售后记账操作"
+          class="inline-flex h-full w-6 items-center justify-center border-l border-input text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors focus-visible:outline-none"
+          title="售后与记账修正"
+          aria-label="售后与记账修正"
         >
-          <MoreHorizontal class="h-4 w-4" />
-        </Button>
+          <ChevronDown
+            class="h-3.5 w-3.5 transition-transform duration-150"
+            :class="menuOpen ? 'rotate-180' : ''"
+          />
+        </button>
       </PopoverTrigger>
       <PopoverContent align="end" :side-offset="6" class="w-48 p-1.5">
         <div class="px-2.5 py-1 text-[11px] font-medium text-muted-foreground border-b border-border/60 mb-1">
