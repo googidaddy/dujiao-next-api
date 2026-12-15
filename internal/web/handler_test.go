@@ -298,6 +298,10 @@ func TestRegisterUser_ReservedPathsStay404(t *testing.T) {
 		"/.git/HEAD",
 		"/.env",
 		"/assets/stale-chunk.js",
+		"/db/dujiao.db",
+		"/swagger-ui.html",
+		"/internal/order-paid",
+		"/+CSCOT+/translation-table",
 	} {
 		t.Run(p, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, p, nil)
@@ -311,6 +315,14 @@ func TestRegisterUser_ReservedPathsStay404(t *testing.T) {
 				t.Fatalf("reserved path fell back to SPA index: %s", w.Body.String())
 			}
 		})
+	}
+
+	// Non-GET/HEAD requests to unknown routes must return 404 rather than 200 SPA HTML.
+	postProbe := httptest.NewRequest(http.MethodPost, "/internal/order-paid", nil)
+	postRec := httptest.NewRecorder()
+	r.ServeHTTP(postRec, postProbe)
+	if postRec.Code != http.StatusNotFound {
+		t.Fatalf("POST unknown route status = %d, want 404", postRec.Code)
 	}
 }
 

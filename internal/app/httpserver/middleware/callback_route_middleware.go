@@ -33,6 +33,7 @@ func CallbackRouteMiddleware(
 	callbackHandler *paymentcallbacktransport.Handler,
 	webhookHandler *paymenttransport.WebhookHandler,
 	upstreamHandler *upstreamtransport.Handler,
+	paymentCallbackGuards ...gin.HandlerFunc,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := strings.TrimRight(c.Request.URL.Path, "/")
@@ -61,6 +62,15 @@ func CallbackRouteMiddleware(
 		switch path {
 		case routes.PaymentCallback:
 			if routes.PaymentCallback != "" && (method == http.MethodPost || method == http.MethodGet) {
+				for _, guard := range paymentCallbackGuards {
+					if guard == nil {
+						continue
+					}
+					guard(c)
+					if c.IsAborted() {
+						return
+					}
+				}
 				callbackHandler.PaymentCallback(c)
 				c.Abort()
 				return

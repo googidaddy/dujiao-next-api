@@ -1,7 +1,12 @@
 package paymentbootstrap
 
 import (
+	"strings"
+
 	"github.com/dujiao-next/internal/app/container"
+	"github.com/dujiao-next/internal/cache"
+	"github.com/dujiao-next/internal/constants"
+	"github.com/dujiao-next/internal/extensions/maimenext"
 	"github.com/dujiao-next/internal/modules/payment/application/cashier"
 	paymenttransport "github.com/dujiao-next/internal/modules/payment/transport/http"
 	paymentcallbacktransport "github.com/dujiao-next/internal/modules/payment/transport/http/callback"
@@ -24,6 +29,11 @@ func New(c *container.Container) Handlers {
 	guestOrders := guestOrderLookupAdapter{orders: c.OrderService}
 	userOrders := userOrderLookupAdapter{orders: c.OrderService}
 	alerter := exceptionAlerterAdapter{notifications: c.NotificationService}
+	redisPrefix := constants.RedisPrefixDefault
+	if c.Config != nil && strings.TrimSpace(c.Config.Redis.Prefix) != "" {
+		redisPrefix = strings.TrimSpace(c.Config.Redis.Prefix)
+	}
+	callbackAlerter := maimenext.WrapPaymentCallbackAlerter(alerter, cache.Client(), redisPrefix)
 
 	return Handlers{
 		Latest: paymenttransport.NewLatestHandler(
@@ -55,7 +65,7 @@ func New(c *container.Container) Handlers {
 			callbackServiceAdapter{payments: c.PaymentService},
 			c.PaymentStore,
 			c.PaymentChannelStore,
-			alerter,
+			callbackAlerter,
 		),
 		EpayRedirect: paymenttransport.NewEpayRedirectHandler(c.PaymentStore),
 	}

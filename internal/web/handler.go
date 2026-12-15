@@ -183,6 +183,10 @@ func RegisterUser(r *gin.Engine, fsys fs.FS) error {
 			c.String(http.StatusNotFound, "404 page not found")
 			return
 		}
+		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+			c.String(http.StatusNotFound, "404 page not found")
+			return
+		}
 
 		fp := strings.TrimPrefix(c.Request.URL.Path, "/")
 		if fp == "" || fp == "index.html" {
@@ -207,6 +211,7 @@ func RegisterUser(r *gin.Engine, fsys fs.FS) error {
 // 也防止发版后旧浏览器请求已淘汰的 /assets/*.js chunk 时收到 text/html 造成 MIME 报错。
 var nonSPAProbeExts = map[string]struct{}{
 	".php": {}, ".log": {}, ".env": {}, ".sql": {}, ".bak": {}, ".old": {},
+	".db": {}, ".sqlite": {}, ".html": {}, ".htm": {},
 	".js": {}, ".mjs": {}, ".cjs": {}, ".css": {}, ".map": {}, ".json": {},
 	".xml": {}, ".txt": {}, ".ini": {}, ".yml": {}, ".yaml": {}, ".conf": {},
 	".zip": {}, ".tar": {}, ".gz": {}, ".tgz": {}, ".rar": {}, ".7z": {},
@@ -218,7 +223,11 @@ func isMissingAssetOrProbePath(rawPath string) bool {
 	if strings.Contains(rawPath, "/.") {
 		return true
 	}
-	if strings.HasPrefix(rawPath, "/assets/") || strings.HasPrefix(rawPath, "/var/log/") || strings.HasPrefix(rawPath, "/logs/") {
+	if strings.HasPrefix(rawPath, "/assets/") ||
+		strings.HasPrefix(rawPath, "/var/log/") ||
+		strings.HasPrefix(rawPath, "/logs/") ||
+		strings.HasPrefix(rawPath, "/internal/") ||
+		strings.HasPrefix(rawPath, "/+CSCOT+/") {
 		return true
 	}
 	ext := strings.ToLower(path.Ext(rawPath))

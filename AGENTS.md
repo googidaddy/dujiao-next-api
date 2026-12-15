@@ -10,6 +10,17 @@
 - 生产是 **单二进制**：前端产物经 `go:embed`（`-tags fullstack`）打进后端，一个进程一个端口。不带 tag 编译只有 API，本地开发默认走这条。
 - 后端是模块化单体：`internal/modules/<name>/{domain,application,infrastructure,transport,contract}`，装配在 `internal/bootstrap/`，跨模块用例在 `internal/workflows/`。
 
+## 麦门定制外挂解耦铁律（Extension Seams — 动手前必读）
+
+本仓库定期合并上游 `dujiao-next`，且与父目录工作区 `../`（含 `../AGENTS.md`、`../README.md`、`../CHANGELOG.md`、`../docs/`）配套维护：
+
+1. **外挂缝隙优先（严禁把定制代码直接堆进上游核心文件）**：
+   - 后端定制路由、前置安全守卫（如支付回调零预言机守卫）一律放入 `internal/extensions/maimenext/`，在 `routes_storefront.go` / `routes_admin.go` / `router.go` 只留单行 `maimenext.*` 挂载调用；
+   - 后端定制容器装配放入 `internal/app/container/maimen_ext.go`，定制 Casbin 权限种子放入 `internal/authz/maimen_policies.go`；
+   - 前端定制 API、组件、三语词条一律放入 `frontend/admin/src/extensions/maimen/` 与 `frontend/user/src/extensions/maimen/`（代理工作台在 `frontend/user/src/agent/`），上游大文件只留单点导入或插槽；
+   - `internal/extensions/maimenext/seam_guard_test.go` 与目录文件预算测试（如 `internal/app/httpserver/middleware/` 上限 **16 个 `.go` 文件**、`internal/architecture/` 上限 **51 个文件**，均已满额；`payment_callback_structure_test.go` 锁定函数列表）会在 `go test ./...` 中强制拦截违规耦合。
+2. **文档同步是交付完成条件**：每次改动、提交或发版，必须在同一轮同步更新本仓库 `MAIMEN.md`、`backups/operations/handoff-latest.md` 以及父目录 `../CHANGELOG.md`、`../README.md`（若生产镜像 SHA 更新）与 `../docs/` 相关事实源，并执行 `python3 ../scripts/check_docs.py` 校验通过。
+
 ## 工作方式
 
 - 动手前先读相关代码，沿真实调用链走一遍；修 bug 找根因，改共享函数前先查全部调用方。
