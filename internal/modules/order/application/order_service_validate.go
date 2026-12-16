@@ -122,7 +122,15 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		if product == nil || !product.IsActive {
 			return nil, ErrProductNotAvailable
 		}
-		allowInternalAuto := isInternalBridge && strings.TrimSpace(product.FulfillmentType) == constants.FulfillmentTypeAuto
+		isInternalProductPooled := false
+		if isInternalBridge && s.supplyPoolService != nil {
+			if item.SKUID > 0 {
+				isInternalProductPooled, _ = s.supplyPoolService.IsSKUPooled(item.SKUID)
+			} else {
+				isInternalProductPooled, _ = s.supplyPoolService.HasActivePooledSKU(product.ID)
+			}
+		}
+		allowInternalAuto := isInternalBridge && (strings.TrimSpace(product.FulfillmentType) == constants.FulfillmentTypeAuto || isInternalProductPooled)
 		if input.IsUpstreamAPIOrder && !product.UpstreamEnabled && !allowInternalAuto {
 			return nil, ErrProductNotAvailable
 		}
@@ -139,6 +147,10 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		sku, err := resolveProductOrderSKU(s.productSKURepo, product, item.SKUID)
 		if err != nil {
 			return nil, err
+		}
+		if isInternalBridge && strings.TrimSpace(product.FulfillmentType) != constants.FulfillmentTypeAuto && s.supplyPoolService != nil {
+			skuPooled, _ := s.supplyPoolService.IsSKUPooled(sku.ID)
+			allowInternalAuto = skuPooled
 		}
 		if input.IsUpstreamAPIOrder && !sku.UpstreamEnabled && !allowInternalAuto {
 			return nil, ErrProductSKUInvalid
@@ -167,8 +179,12 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 
 		if input.IsUpstreamAPIOrder {
 			if allowInternalAuto {
-				// 内部共享主仓划拨单：按主仓规格基准成本平价结算（零成本规格按 0.01 名义凭证价）
-				unitPriceAmount = supplypooldomain.ResolveInternalWarehouseTransferPrice(sku.CostPriceAmount.Decimal)
+				// 内部共享主仓划拨单：优先按供货池实时锚定成本或主仓基准成本平价结算（零成本规格按 0.01 名义凭证价）
+				if s.supplyPoolService != nil {
+					unitPriceAmount = s.supplyPoolService.ResolveInternalTransferPrice(sku.ID, sku.CostPriceAmount.Decimal)
+				} else {
+					unitPriceAmount = supplypooldomain.ResolveInternalWarehouseTransferPrice(sku.CostPriceAmount.Decimal)
+				}
 				agentPriceSource = "internal_warehouse"
 			} else if s.supplyPoolService != nil {
 				// API 代理订单：不享受站内零售活动价、数量批发价或会员等级折扣，严格走「用户专属价 > 独立代理阶梯价 > 零售基准价」
@@ -282,7 +298,11 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			// MTO 超额直采模式：0 锁本地现货（保留给零售原价散客），订单项切换为 manual 整单待配货直发
 			fulfillmentType = constants.FulfillmentTypeManual
 		} else if s.supplyPoolService != nil {
-			isPooled, poolErr := s.supplyPoolService.CheckOrderEligibility(context.Background(), sku.ID, item.Quantity, unitPriceAmount)
+			eligibilityUnitPrice := unitPriceAmount
+			if allowInternalAuto && basePrice.GreaterThan(eligibilityUnitPrice) {
+				eligibilityUnitPrice = basePrice
+			}
+			isPooled, poolErr := s.supplyPoolService.CheckOrderEligibility(context.Background(), sku.ID, item.Quantity, eligibilityUnitPrice)
 			if poolErr != nil {
 				if errors.Is(poolErr, supplypoolcontract.ErrStockInsufficient) {
 					return nil, fmt.Errorf("%w: %v", ErrCardSecretInsufficient, poolErr)

@@ -27,14 +27,18 @@ import (
 )
 
 type fakeUpstreamAdapter struct {
-	mu       sync.Mutex
-	products map[uint]upstream.UpstreamProduct
-	failCode string
-	calls    []upstream.CreateUpstreamOrderReq
+	mu          sync.Mutex
+	products    map[uint]upstream.UpstreamProduct
+	failCode    string
+	pingBalance string
+	calls       []upstream.CreateUpstreamOrderReq
 }
 
 func (f *fakeUpstreamAdapter) Ping(_ context.Context) (*upstream.PingResult, error) {
-	return &upstream.PingResult{SiteName: "fake"}, nil
+	f.mu.Lock()
+	bal := f.pingBalance
+	f.mu.Unlock()
+	return &upstream.PingResult{SiteName: "fake", Balance: bal, Currency: "CNY"}, nil
 }
 func (f *fakeUpstreamAdapter) ListCategories(_ context.Context) (*upstream.CategoryListResult, error) {
 	return &upstream.CategoryListResult{Supported: false}, nil
@@ -369,5 +373,125 @@ func TestWaterfallFailoverAndShortagePartialRefund(t *testing.T) {
 	var ful fulfillmentdomain.Fulfillment
 	if err := db.Where("order_id = ?", ord.ID).First(&ful).Error; err != nil || ful.Payload != sixLines {
 		t.Fatalf("expected 6 lines delivered, got %+v err=%v", ful, err)
+	}
+}
+
+type recordingPoolAlerts struct {
+	shortages []string
+	lowBals   []string
+	circuits  []string
+}
+
+func (r *recordingPoolAlerts) NotifyShortage(_ *supplypooldomain.PoolPlan, reason string) {
+	r.shortages = append(r.shortages, reason)
+}
+func (r *recordingPoolAlerts) NotifyLowBalance(connID uint, name, bal, thresh, cur string) {
+	r.lowBals = append(r.lowBals, fmt.Sprintf("%d:%s:%s<%s %s", connID, name, bal, thresh, cur))
+}
+func (r *recordingPoolAlerts) NotifyBalanceExhaustedCircuit(connID uint, name, orderNo, reason string) {
+	r.circuits = append(r.circuits, fmt.Sprintf("%d:%s:%s:%s", connID, name, orderNo, reason))
+}
+
+func TestInternalWarehouseTransferWaterfallAndLowBalanceAlerts(t *testing.T) {
+	svc, db, gw, _ := setupSupplyPoolTestEnv(t)
+	recAlerts := &recordingPoolAlerts{}
+	svc.alerts = recAlerts
+
+	prod := productdomain.Product{
+		CategoryID:      1,
+		Slug:            "apple-id-pool-bridge",
+		TitleJSON:       jsonmap.JSON{"zh-CN": "独享AppleID"},
+		PriceAmount:     money.FromDecimal(decimal.RequireFromString("13.90")),
+		FulfillmentType: constants.FulfillmentTypeAuto,
+		IsActive:        true,
+	}
+	db.Create(&prod)
+	sku := productdomain.ProductSKU{
+		ProductID:       prod.ID,
+		SKUCode:         "US-STD",
+		SpecValuesJSON:  jsonmap.JSON{"zh-CN": "美区id"},
+		PriceAmount:     money.FromDecimal(decimal.RequireFromString("13.90")),
+		CostPriceAmount: money.FromDecimal(decimal.RequireFromString("4.08")),
+		IsActive:        true,
+	}
+	db.Create(&sku)
+
+	// Tier 1 成本 4.08（下单时缺货），Tier 2 成本 4.59（有货，余额仅剩 18.50 < 30.00）
+	gw.conns[10] = supplypoolcontract.ConnectionInfo{ID: 10, Name: "huidiao-t1", Status: "active", ExchangeRate: decimal.NewFromInt(1)}
+	gw.adapters[10] = &fakeUpstreamAdapter{
+		failCode:    "insufficient_balance",
+		pingBalance: "0.00",
+		products: map[uint]upstream.UpstreamProduct{
+			28: {ID: 28, Title: jsonmap.JSON{"zh-CN": "美区微软未开"}, FulfillmentType: "auto", IsActive: true, SKUs: []upstream.UpstreamSKU{{ID: 24, SKUCode: "SKU-1", PriceAmount: "4.08", StockQuantity: 5, IsActive: true}}},
+		},
+	}
+	gw.conns[11] = supplypoolcontract.ConnectionInfo{ID: 11, Name: "huidiao-t2", Status: "active", ExchangeRate: decimal.NewFromInt(1)}
+	gw.adapters[11] = &fakeUpstreamAdapter{
+		pingBalance: "18.50",
+		products: map[uint]upstream.UpstreamProduct{
+			29: {ID: 29, Title: jsonmap.JSON{"zh-CN": "美区微软已开"}, FulfillmentType: "auto", IsActive: true, SKUs: []upstream.UpstreamSKU{{ID: 25, SKUCode: "SKU-2", PriceAmount: "4.59", StockQuantity: 20, IsActive: true}}},
+		},
+	}
+
+	_, _ = svc.AddSource(context.Background(), AddSourceInput{LocalSKUID: sku.ID, ConnectionID: 10, UpstreamProductID: 28, UpstreamSKUID: 24, Tier: 1, Enabled: true})
+	_, _ = svc.AddSource(context.Background(), AddSourceInput{LocalSKUID: sku.ID, ConnectionID: 11, UpstreamProductID: 29, UpstreamSKUID: 25, Tier: 2, Enabled: true})
+	_, _ = svc.SaveSKUPolicy(SaveSKUPolicyInput{
+		LocalSKUID:      sku.ID,
+		Enabled:         true,
+		PricingEnabled:  false,
+		MinUnitProfit:   decimal.RequireFromString("1.50"),
+		AgentStockRatio: decimal.RequireFromString("0.90"),
+	})
+
+	// 验证低余额探测告警（18.50 < 30.00）
+	cInfo := gw.conns[11]
+	svc.probeConnectionLowBalance(context.Background(), &cInfo, gw.adapters[11])
+	if len(recAlerts.lowBals) != 1 || !strings.Contains(recAlerts.lowBals[0], "18.50<30.00 CNY") {
+		t.Fatalf("expected 1 low balance warning, got %#v", recAlerts.lowBals)
+	}
+
+	// 验证副站 185101 通过 internal_warehouse 以平价 4.08 下单（原零售价 13.90）时：
+	// 即使池子设了 MinUnitProfit=1.50 且 Tier 1(4.08) 余额不足熔断，也能告警并无缝瀑布切到 Tier 2(4.59) 成功交付！
+	now := time.Now()
+	ord := orderdomain.Order{
+		OrderNo:     "DJ202612169999",
+		UserID:      1260,
+		Status:      constants.OrderStatusPaid,
+		Currency:    "CNY",
+		TotalAmount: money.FromDecimal(decimal.RequireFromString("4.08")),
+		PaidAt:      &now,
+	}
+	db.Create(&ord)
+	if err := db.Create(&orderdomain.OrderItem{
+		OrderID:            ord.ID,
+		ProductID:          prod.ID,
+		SKUID:              sku.ID,
+		TitleJSON:          prod.TitleJSON,
+		SKUSnapshotJSON:    jsonmap.JSON{"agent_price_source": "internal_warehouse"},
+		Quantity:           1,
+		OriginalUnitPrice:  money.FromDecimal(decimal.RequireFromString("13.90")),
+		UnitPrice:          money.FromDecimal(decimal.RequireFromString("4.08")),
+		OriginalTotalPrice: money.FromDecimal(decimal.RequireFromString("13.90")),
+		TotalPrice:         money.FromDecimal(decimal.RequireFromString("4.08")),
+		FulfillmentType:    constants.FulfillmentTypeUpstream,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.DispatchOrder(ord.ID); err != nil {
+		t.Fatalf("dispatch internal warehouse order: %v", err)
+	}
+	if len(recAlerts.circuits) != 1 {
+		t.Fatalf("expected 1 balance exhausted circuit alert on T1, got %#v", recAlerts.circuits)
+	}
+	if err := svc.HandleUpstreamCallback(11, "SP-DJ202612169999-L2", 1001, "delivered", &supplypoolcontract.CallbackFulfillment{
+		Payload: "us@outlook.com---Pass123---New York---Teacher---John---1996-01-01",
+	}); err != nil {
+		t.Fatalf("callback T2: %v", err)
+	}
+
+	plan, err := svc.repo.GetPlanByLocalOrderID(ord.ID)
+	if err != nil || plan == nil || plan.Status != supplypooldomain.PlanStatusFulfilled {
+		t.Fatalf("expected internal warehouse plan fulfilled via Tier 2 waterfall, got %+v err=%v", plan, err)
 	}
 }

@@ -104,6 +104,12 @@ func (s *Service) SubmitLeg(legID uint) error {
 		case "insufficient_balance", "payment_failed", "unauthorized", "forbidden":
 			// 该上游账户预存款不足或凭证失效：自动对该连接熔断 10 分钟，避免后续单继续撞墙，立刻切备选上游
 			_ = s.repo.SetConnectionCircuit(leg.ConnectionID, now.Add(10*time.Minute), fmt.Sprintf("%s: %s", code, errMsg))
+			if (code == "insufficient_balance" || code == "payment_failed") && s.alerts != nil {
+				alertKey := fmt.Sprintf("supplypool:exhausted_alert:%d", leg.ConnectionID)
+				if ok, aErr := cache.SetNX(context.Background(), alertKey, "1", 10*time.Minute); aErr != nil || ok {
+					s.alerts.NotifyBalanceExhaustedCircuit(leg.ConnectionID, connInfo.Name, plan.LocalOrderNo, fmt.Sprintf("%s: %s", code, errMsg))
+				}
+			}
 			return s.failLegAndReallocate(plan, leg, leg.SourceID, fmt.Sprintf("upstream %s (%s)", code, errMsg))
 		case "insufficient_stock", "product_out_of_stock", "product_unavailable", "sku_unavailable":
 			// 库存并发不足（如缓存记 50 实际剩 20）：实时刷新该源最新真实库存！若仍有余量则不拉黑该源，让重分配按真实余量重切
@@ -371,7 +377,17 @@ func (s *Service) reallocateShortfall(planID uint, extraExcludeSourceID uint, la
 		return s.tryAssembleAndDeliver(plan.ID)
 	}
 
-	remainingBudget := plan.LocalSellTotal.Decimal.Sub(plan.MinProfitTotal.Decimal).Sub(committedCost)
+	budgetCeiling := plan.LocalSellTotal.Decimal
+	minProfitTotal := plan.MinProfitTotal.Decimal
+	if s.delivery != nil {
+		if snap, snapErr := s.delivery.GetOrderSnapshot(plan.LocalOrderID); snapErr == nil && snap != nil && snap.IsInternalWarehouse {
+			minProfitTotal = decimal.Zero
+			if snap.OriginalTotalAmount.Decimal.GreaterThan(budgetCeiling) {
+				budgetCeiling = snap.OriginalTotalAmount.Decimal
+			}
+		}
+	}
+	remainingBudget := budgetCeiling.Sub(minProfitTotal).Sub(committedCost)
 	allocs, _, newAllocCost := supplypooldomain.AllocateWaterFillingLegs(remNeed, remainingBudget, pol.Sources, excluded, time.Now())
 
 	if len(allocs) == 0 {

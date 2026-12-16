@@ -87,6 +87,9 @@ type upstreamStockEnsurer interface {
 
 // supplyPoolOrderChecker 是下单校验依赖的最小智能供货池预检与独立代理定价端口。
 type supplyPoolOrderChecker interface {
+	HasActivePooledSKU(productID uint) (bool, error)
+	IsSKUPooled(localSKUID uint) (bool, error)
+	ResolveInternalTransferPrice(localSKUID uint, fallbackCost decimal.Decimal) decimal.Decimal
 	CheckOrderEligibility(ctx context.Context, localSKUID uint, quantity int, buyerUnitPrice decimal.Decimal) (pooled bool, err error)
 	ResolveAgentOrderPrice(userID, credentialID, productID, skuID uint, basePrice decimal.Decimal, userExclusivePrice decimal.Decimal, hasUserExclusive bool) (price decimal.Decimal, tierID uint, tierName string, source string)
 }

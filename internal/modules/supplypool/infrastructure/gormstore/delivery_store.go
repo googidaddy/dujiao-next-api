@@ -374,8 +374,14 @@ func (b *Bridge) GetOrderSnapshot(orderID uint) (*supplypoolcontract.LocalOrderS
 		snap.SKUID = it.SKUID
 		snap.Quantity = it.Quantity
 		snap.UnitPrice = it.UnitPrice
+		snap.OriginalTotalAmount = it.OriginalTotalPrice
 		snap.FulfillmentType = it.FulfillmentType
 		snap.ManualFormDataJSON = it.ManualFormSubmissionJSON
+		if it.SKUSnapshotJSON != nil {
+			if src, ok := it.SKUSnapshotJSON["agent_price_source"].(string); ok && src == "internal_warehouse" {
+				snap.IsInternalWarehouse = true
+			}
+		}
 	}
 	return snap, nil
 }

@@ -18,6 +18,7 @@ const (
 	OrderSourceAgentAPI = "agent_api"
 
 	DefaultNeutralRedemptionURL = "https://plus.185101.xyz"
+	NoRedemptionURLSentinel     = "none"
 )
 
 // AgentSKUPolicy 外挂本地 SKU 的代理工作台专属展示与库存策略（零侵入源头 product_skus 表）。
@@ -98,10 +99,18 @@ func NormalizeOrderSource(raw string) string {
 	}
 }
 
+func IsNoRedemptionURLSentinel(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	return strings.EqualFold(trimmed, NoRedemptionURLSentinel) || trimmed == "-"
+}
+
 func NormalizeRedemptionURL(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""
+	}
+	if IsNoRedemptionURLSentinel(trimmed) {
+		return NoRedemptionURLSentinel
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
@@ -111,6 +120,9 @@ func NormalizeRedemptionURL(raw string) string {
 }
 
 func ResolveNeutralRedemptionURL(overrideURL, siteDefaultURL string) string {
+	if IsNoRedemptionURLSentinel(overrideURL) {
+		return ""
+	}
 	if u := NormalizeRedemptionURL(overrideURL); u != "" {
 		return u
 	}
@@ -162,18 +174,34 @@ func ExtractPureCardCodes(payload string) []string {
 				trimmed = strings.TrimSpace(trimmed[:idx])
 			}
 		}
-		// 若单行形如 "CODE | https://..." 或 "CODE https://..."，提取首个非 URL token 作为纯卡密
-		fields := strings.FieldsFunc(trimmed, func(r rune) bool {
-			return r == ' ' || r == '\t' || r == '|' || r == '，' || r == ';' || r == '；'
-		})
-		if len(fields) == 0 {
+		// 若单行末尾附带裸 URL（如 "CODE | https://..." 或 "CODE https://..."），仅剥离尾部 URL 与连接符，完整保留成品号密保中的内部空格
+		trimmed = stripTrailingHTTPURLs(trimmed)
+		if trimmed == "" || isHTTPURLToken(trimmed) {
 			continue
 		}
-		first := strings.TrimSpace(fields[0])
-		if first == "" || strings.HasPrefix(strings.ToLower(first), "http://") || strings.HasPrefix(strings.ToLower(first), "https://") {
-			continue
-		}
-		codes = append(codes, first)
+		codes = append(codes, trimmed)
 	}
 	return codes
+}
+
+func isHTTPURLToken(token string) bool {
+	lower := strings.ToLower(strings.TrimSpace(token))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func stripTrailingHTTPURLs(s string) string {
+	cur := strings.TrimSpace(s)
+	for cur != "" {
+		cur = strings.TrimRight(cur, " \t|，,;；")
+		lastSep := strings.LastIndexAny(cur, " \t|，,;；")
+		if lastSep < 0 {
+			break
+		}
+		tail := strings.TrimSpace(cur[lastSep+1:])
+		if !isHTTPURLToken(tail) {
+			break
+		}
+		cur = strings.TrimRight(cur[:lastSep], " \t|，,;；")
+	}
+	return strings.TrimSpace(cur)
 }

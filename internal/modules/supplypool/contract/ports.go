@@ -266,20 +266,22 @@ type OrderCostOverrideView struct {
 
 // LocalOrderSnapshot 供货池派单所需的本地叶子订单快照。
 type LocalOrderSnapshot struct {
-	ID                 uint
-	ParentID           *uint
-	OrderNo            string
-	UserID             uint
-	Status             string
-	Currency           string
-	TotalAmount        money.Amount
-	RefundedAmount     money.Amount
-	ProductID          uint
-	SKUID              uint
-	Quantity           int
-	UnitPrice          money.Amount
-	FulfillmentType    string
-	ManualFormDataJSON jsonmap.JSON
+	ID                  uint
+	ParentID            *uint
+	OrderNo             string
+	UserID              uint
+	Status              string
+	Currency            string
+	TotalAmount         money.Amount
+	OriginalTotalAmount money.Amount
+	RefundedAmount      money.Amount
+	ProductID           uint
+	SKUID               uint
+	Quantity            int
+	UnitPrice           money.Amount
+	FulfillmentType     string
+	ManualFormDataJSON  jsonmap.JSON
+	IsInternalWarehouse bool
 }
 
 // DeliveryOutcome 表示事务内写入交付单后的通知策略信息。
@@ -307,9 +309,11 @@ type TaskQueue interface {
 	EnqueueLegPoll(legID uint, delay time.Duration) error
 }
 
-// AlertNotifier 发送缺口挂起或连接异常告警。
+// AlertNotifier 发送缺口挂起、上游低余额预警或余额耗尽熔断告警。
 type AlertNotifier interface {
 	NotifyShortage(plan *supplypooldomain.PoolPlan, reason string)
+	NotifyLowBalance(connectionID uint, connectionName, balance, threshold, currency string)
+	NotifyBalanceExhaustedCircuit(connectionID uint, connectionName, orderNo, reason string)
 }
 
 // CallbackFulfillment 回调传入的交付载荷。
@@ -349,6 +353,9 @@ type StockOverlayProvider interface {
 	ResolveStockForRetail(localSKUIDs []uint) (map[uint]StockSnapshot, error)
 	ResolveStockForAgent(localSKUIDs []uint, agentUnitPrices map[uint]decimal.Decimal) (map[uint]StockSnapshot, error)
 	HasActivePooledSKU(productID uint) (bool, error)
+	IsSKUPooled(localSKUID uint) (bool, error)
+	ListActivePooledSKUsByProductIDs(productIDs []uint) (map[uint]map[uint]decimal.Decimal, error)
+	ResolveInternalTransferPrice(localSKUID uint, fallbackCost decimal.Decimal) decimal.Decimal
 	CheckOrderEligibility(ctx context.Context, localSKUID uint, quantity int, buyerUnitPrice decimal.Decimal) (pooled bool, err error)
 	ResolveAgentCatalogPrice(userID, credentialID, productID, skuID uint, basePrice decimal.Decimal, userExclusivePrice decimal.Decimal, hasUserExclusive bool) (price decimal.Decimal, hit bool)
 	ResolveAgentOrderPrice(userID, credentialID, productID, skuID uint, basePrice decimal.Decimal, userExclusivePrice decimal.Decimal, hasUserExclusive bool) (price decimal.Decimal, tierID uint, tierName string, source string)

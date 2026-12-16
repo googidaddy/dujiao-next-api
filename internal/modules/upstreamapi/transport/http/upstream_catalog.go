@@ -156,24 +156,45 @@ func (h *Handler) ListProducts(c *gin.Context) {
 	// 专属价整页读一次，避免每个 SKU 都查库。
 	priceBook := h.loadUserPriceBook(userID)
 
+	var pooledByProd map[uint]map[uint]decimal.Decimal
+	if isInternalBridge && h.SupplyPool != nil && len(products) > 0 {
+		pids := make([]uint, 0, len(products))
+		for _, p := range products {
+			pids = append(pids, p.ID)
+		}
+		pooledByProd, _ = h.SupplyPool.ListActivePooledSKUsByProductIDs(pids)
+	}
+
 	items := make([]upstreamProduct, 0, len(products))
 	for _, p := range products {
 		targetProd := p
-		if isInternalBridge && targetProd.FulfillmentType == constants.FulfillmentTypeAuto {
-			// 内部共享主仓同步：开放主仓全部已启用 auto 规格（不因外部代理白名单开关隐藏含普票等内部共享规格）
+		pooledSKUs := pooledByProd[p.ID]
+		isAutoProd := targetProd.FulfillmentType == constants.FulfillmentTypeAuto
+		if isInternalBridge && (isAutoProd || len(pooledSKUs) > 0) {
+			// 内部共享主仓同步：开放主仓全部已启用 auto 规格及已启用供货池规格（未入池的 manual 子规格不暴露）
 			targetProd.UpstreamEnabled = true
 			targetProd.SKUs = append([]productdomain.ProductSKU(nil), p.SKUs...)
 			for idx := range targetProd.SKUs {
-				if targetProd.SKUs[idx].IsActive {
+				if !targetProd.SKUs[idx].IsActive {
+					continue
+				}
+				if isAutoProd {
 					targetProd.SKUs[idx].UpstreamEnabled = true
+				} else {
+					_, isPooledSKU := pooledSKUs[targetProd.SKUs[idx].ID]
+					targetProd.SKUs[idx].UpstreamEnabled = isPooledSKU
 				}
 			}
 		}
 		item := h.toUpstreamProductWithMemberPrice(targetProd, priceBook, userID, credentialID, fulfillmentTypeMap)
-		if isInternalBridge && p.FulfillmentType == constants.FulfillmentTypeAuto {
+		if isInternalBridge && (isAutoProd || len(pooledSKUs) > 0) {
 			skuCostMap := make(map[uint]decimal.Decimal, len(p.SKUs))
 			for _, rawSKU := range p.SKUs {
-				skuCostMap[rawSKU.ID] = supplypooldomain.ResolveInternalWarehouseTransferPrice(rawSKU.CostPriceAmount.Decimal)
+				baseCost := rawSKU.CostPriceAmount.Decimal
+				if ac, ok := pooledSKUs[rawSKU.ID]; ok && ac.IsPositive() {
+					baseCost = ac
+				}
+				skuCostMap[rawSKU.ID] = supplypooldomain.ResolveInternalWarehouseTransferPrice(baseCost)
 			}
 			var minTransfer *decimal.Decimal
 			for idx := range item.SKUs {
@@ -235,8 +256,16 @@ func (h *Handler) GetProduct(c *gin.Context) {
 		}
 	}
 
-	// 未开启 API 代理暴露白名单的商品对外部下游完全隐身（内部共享主仓桥接账号允许读取 auto 商品）
-	if !product.UpstreamEnabled && !(isInternalBridge && product.FulfillmentType == constants.FulfillmentTypeAuto) {
+	var pooledSKUs map[uint]decimal.Decimal
+	if isInternalBridge && h.SupplyPool != nil {
+		if m, pErr := h.SupplyPool.ListActivePooledSKUsByProductIDs([]uint{product.ID}); pErr == nil {
+			pooledSKUs = m[product.ID]
+		}
+	}
+	isInternalAccessible := isInternalBridge && (product.FulfillmentType == constants.FulfillmentTypeAuto || len(pooledSKUs) > 0)
+
+	// 未开启 API 代理暴露白名单的商品对外部下游完全隐身（内部共享主仓桥接账号允许读取 auto 或已启用供货池的商品）
+	if !product.UpstreamEnabled && !isInternalAccessible {
 		errorResponse(c, http.StatusNotFound, "product_not_found", "product not found")
 		return
 	}
@@ -257,19 +286,30 @@ func (h *Handler) GetProduct(c *gin.Context) {
 	fulfillmentTypeMap := h.resolveEffectiveFulfillmentTypes(products)
 
 	targetProd := products[0]
-	if isInternalBridge && targetProd.FulfillmentType == constants.FulfillmentTypeAuto {
+	isAutoProd := targetProd.FulfillmentType == constants.FulfillmentTypeAuto
+	if isInternalAccessible {
 		targetProd.UpstreamEnabled = true
 		for idx := range targetProd.SKUs {
-			if targetProd.SKUs[idx].IsActive {
+			if !targetProd.SKUs[idx].IsActive {
+				continue
+			}
+			if isAutoProd {
 				targetProd.SKUs[idx].UpstreamEnabled = true
+			} else {
+				_, isPooledSKU := pooledSKUs[targetProd.SKUs[idx].ID]
+				targetProd.SKUs[idx].UpstreamEnabled = isPooledSKU
 			}
 		}
 	}
 	item := h.toUpstreamProductWithMemberPrice(targetProd, h.loadUserPriceBook(userID), userID, credentialID, fulfillmentTypeMap)
-	if isInternalBridge && products[0].FulfillmentType == constants.FulfillmentTypeAuto {
+	if isInternalAccessible {
 		skuCostMap := make(map[uint]decimal.Decimal, len(products[0].SKUs))
 		for _, rawSKU := range products[0].SKUs {
-			skuCostMap[rawSKU.ID] = supplypooldomain.ResolveInternalWarehouseTransferPrice(rawSKU.CostPriceAmount.Decimal)
+			baseCost := rawSKU.CostPriceAmount.Decimal
+			if ac, ok := pooledSKUs[rawSKU.ID]; ok && ac.IsPositive() {
+				baseCost = ac
+			}
+			skuCostMap[rawSKU.ID] = supplypooldomain.ResolveInternalWarehouseTransferPrice(baseCost)
 		}
 		var minTransfer *decimal.Decimal
 		for idx := range item.SKUs {

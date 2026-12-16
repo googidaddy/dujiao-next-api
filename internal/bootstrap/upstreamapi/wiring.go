@@ -28,7 +28,7 @@ import (
 func NewHandler(c *container.Container) *upstreamtransport.Handler {
 	return upstreamtransport.New(upstreamtransport.Dependencies{
 		Categories:        c.CategoryRepo,
-		Products:          productServiceAdapter{products: c.ProductReadService},
+		Products:          productServiceAdapter{products: c.ProductReadService, supplyPool: c.SupplyPoolService},
 		Users:             c.UserStore,
 		ProductRepository: c.ProductRepo,
 		SKUs:              c.ProductSKURepo,
@@ -49,7 +49,8 @@ func NewHandler(c *container.Container) *upstreamtransport.Handler {
 }
 
 type productServiceAdapter struct {
-	products *productapplication.Service
+	products   *productapplication.Service
+	supplyPool supplypoolcontract.StockOverlayProvider
 }
 
 func (a productServiceAdapter) ListForUpstreamSync(updatedAfter *time.Time, includeInactive bool, page, pageSize int) ([]productdomain.Product, int64, error) {
@@ -62,7 +63,56 @@ func (a productServiceAdapter) ListInternalAutoWarehouse(includeInactive bool, p
 		t := true
 		isActive = &t
 	}
-	return a.products.ListAdmin("", "", constants.FulfillmentTypeAuto, "", nil, isActive, 0, page, pageSize)
+	var pooledByProd map[uint]map[uint]interface{}
+	if a.supplyPool != nil {
+		if m, err := a.supplyPool.ListActivePooledSKUsByProductIDs(nil); err == nil && len(m) > 0 {
+			pooledByProd = make(map[uint]map[uint]interface{}, len(m))
+			for pid, skus := range m {
+				if len(skus) > 0 {
+					pooledByProd[pid] = make(map[uint]interface{}, len(skus))
+					for sid := range skus {
+						pooledByProd[pid][sid] = struct{}{}
+					}
+				}
+			}
+		}
+	}
+	if len(pooledByProd) == 0 {
+		return a.products.ListAdmin("", "", constants.FulfillmentTypeAuto, "", nil, isActive, 0, page, pageSize)
+	}
+
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 50
+	}
+	const scanPageSize = 200
+	var matched []productdomain.Product
+	for scanPage := 1; scanPage <= 25; scanPage++ {
+		batch, total, err := a.products.ListAdmin("", "", "", "", nil, isActive, 0, scanPage, scanPageSize)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, p := range batch {
+			if p.FulfillmentType == constants.FulfillmentTypeAuto || len(pooledByProd[p.ID]) > 0 {
+				matched = append(matched, p)
+			}
+		}
+		if len(batch) == 0 || int64(scanPage*scanPageSize) >= total {
+			break
+		}
+	}
+	totalMatched := int64(len(matched))
+	start := (page - 1) * pageSize
+	if start >= len(matched) {
+		return []productdomain.Product{}, totalMatched, nil
+	}
+	end := start + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[start:end], totalMatched, nil
 }
 
 func (a productServiceAdapter) ApplyAutoStockCounts(products []productdomain.Product) error {

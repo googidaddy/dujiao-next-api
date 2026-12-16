@@ -119,7 +119,11 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 		errorResponse(c, http.StatusBadRequest, "product_unavailable", "product is not available")
 		return
 	}
-	allowInternalAuto := isInternalBridge && product.FulfillmentType == constants.FulfillmentTypeAuto
+	isInternalPooledSKU := false
+	if isInternalBridge && h.SupplyPool != nil {
+		isInternalPooledSKU, _ = h.SupplyPool.IsSKUPooled(sku.ID)
+	}
+	allowInternalAuto := isInternalBridge && (product.FulfillmentType == constants.FulfillmentTypeAuto || isInternalPooledSKU)
 	if !allowInternalAuto {
 		if !sku.UpstreamEnabled {
 			errorResponse(c, http.StatusBadRequest, "sku_unavailable", "sku is not active")

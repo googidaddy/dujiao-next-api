@@ -119,10 +119,14 @@ func (s *Service) dispatchLeafOrder(leafOrderID uint) (bool, error) {
 	}
 
 	minProfit := pol.MinUnitProfit.Decimal
-	if minProfit.IsNegative() {
+	if minProfit.IsNegative() || snap.IsInternalWarehouse {
 		minProfit = decimal.Zero
 	}
 	minProfitTotal := minProfit.Mul(decimal.NewFromInt(int64(snap.Quantity))).Round(2)
+	budgetCeiling := snap.TotalAmount.Decimal
+	if snap.IsInternalWarehouse && snap.OriginalTotalAmount.Decimal.GreaterThan(budgetCeiling) {
+		budgetCeiling = snap.OriginalTotalAmount.Decimal
+	}
 
 	// 若本地尾货已完全满足整单数量，无需请求任何外部上游，直接秒发闭环！
 	if localConsumed >= snap.Quantity {
@@ -169,7 +173,7 @@ func (s *Service) dispatchLeafOrder(leafOrderID uint) (bool, error) {
 
 	// 3. 水桶贪心注水拆单（Greedy Water-Filling）
 	remNeed := snap.Quantity - localConsumed
-	budget := snap.TotalAmount.Decimal.Sub(minProfitTotal)
+	budget := budgetCeiling.Sub(minProfitTotal)
 	allocs, allocQty, allocCost := supplypooldomain.AllocateWaterFillingLegs(remNeed, budget, pol.Sources, nil, now)
 
 	legs := make([]supplypooldomain.PoolLeg, 0, len(allocs))

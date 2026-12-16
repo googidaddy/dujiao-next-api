@@ -968,7 +968,13 @@
               <Copy class="h-3.5 w-3.5 mr-1.5" />
               {{ t('agentWorkspace.batches.copyPureBtn') }}
             </Button>
-            <Button size="sm" variant="secondary" class="font-semibold text-xs" @click="handleCopyCardsWithUrl">
+            <Button
+              v-if="activeBatch.redemption_url"
+              size="sm"
+              variant="secondary"
+              class="font-semibold text-xs"
+              @click="handleCopyCardsWithUrl"
+            >
               <Copy class="h-3.5 w-3.5 mr-1.5" />
               {{ t('agentWorkspace.batches.copyWithUrlBtn') }}
             </Button>
@@ -977,7 +983,7 @@
               {{ t('agentWorkspace.batches.exportPureTxtBtn') }}
             </Button>
             <Button
-              v-if="overview?.status_lookup_enabled !== false && activeBatchCodes.length > 0 && activeBatchCodes.length <= 200"
+              v-if="overview?.status_lookup_enabled !== false && Boolean(activeBatch.redemption_url) && activeBatchCodes.length > 0 && activeBatchCodes.length <= 200"
               size="sm"
               variant="outline"
               class="text-xs ml-auto"

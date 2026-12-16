@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/dujiao-next/internal/constants"
@@ -127,14 +128,68 @@ func (a *AlertAdapter) NotifyShortage(plan *supplypooldomain.PoolPlan, reason st
 	if a == nil || a.enqueuer == nil || plan == nil {
 		return
 	}
+	msg := fmt.Sprintf("[智能供货池缺口挂起] 本地单号 %s | 已交付 %d/%d | %s", plan.LocalOrderNo, plan.FulfilledQuantity, plan.TotalQuantity, reason)
 	_ = a.enqueuer.Enqueue(notificationcontract.EnqueueInput{
 		EventType: constants.NotificationEventExceptionAlert,
 		BizType:   constants.NotificationBizTypeProcurement,
 		BizID:     plan.ID,
 		Data: jsonmap.JSON{
+			"alert_type":           "智能供货池缺口挂起",
+			"alert_type_label":     "智能供货池缺口挂起",
+			"alert_level":          "error",
+			"alert_value":          fmt.Sprintf("%d/%d 件", plan.FulfilledQuantity, plan.TotalQuantity),
+			"alert_threshold":      fmt.Sprintf("%d 件", plan.TotalQuantity),
 			"procurement_order_id": plan.ID,
 			"local_order_no":       plan.LocalOrderNo,
-			"error":                "[智能供货池缺口挂起] " + reason,
+			"error":                msg,
+			"message":              msg,
+		},
+	})
+}
+
+func (a *AlertAdapter) NotifyLowBalance(connectionID uint, connectionName, balance, threshold, currency string) {
+	if a == nil || a.enqueuer == nil || connectionID == 0 {
+		return
+	}
+	msg := fmt.Sprintf("[%s] 上游预存款余额偏低（剩余 %s %s < 预警线 %s %s），请及时充值防断供；同连接每 6 小时最多提醒 1 次。", connectionName, balance, currency, threshold, currency)
+	_ = a.enqueuer.Enqueue(notificationcontract.EnqueueInput{
+		EventType: constants.NotificationEventExceptionAlert,
+		BizType:   constants.NotificationBizTypeProcurement,
+		BizID:     connectionID,
+		Data: jsonmap.JSON{
+			"alert_type":       "上游预存款余额偏低",
+			"alert_type_label": "上游预存款余额偏低",
+			"alert_level":      "warning",
+			"alert_value":      fmt.Sprintf("%s %s", balance, currency),
+			"alert_threshold":  fmt.Sprintf("%s %s", threshold, currency),
+			"connection_id":    connectionID,
+			"connection_name":  connectionName,
+			"error":            msg,
+			"message":          msg,
+		},
+	})
+}
+
+func (a *AlertAdapter) NotifyBalanceExhaustedCircuit(connectionID uint, connectionName, orderNo, reason string) {
+	if a == nil || a.enqueuer == nil || connectionID == 0 {
+		return
+	}
+	msg := fmt.Sprintf("[%s] 采购扣款余额不足已自动熔断 10 分钟（触发单号 %s | %s），请立即充值预存款！", connectionName, orderNo, reason)
+	_ = a.enqueuer.Enqueue(notificationcontract.EnqueueInput{
+		EventType: constants.NotificationEventExceptionAlert,
+		BizType:   constants.NotificationBizTypeProcurement,
+		BizID:     connectionID,
+		Data: jsonmap.JSON{
+			"alert_type":       "上游余额不足熔断",
+			"alert_type_label": "上游余额不足熔断",
+			"alert_level":      "error",
+			"alert_value":      orderNo,
+			"alert_threshold":  "熔断 10 分钟",
+			"connection_id":    connectionID,
+			"connection_name":  connectionName,
+			"local_order_no":   orderNo,
+			"error":            msg,
+			"message":          msg,
 		},
 	})
 }

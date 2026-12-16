@@ -101,6 +101,90 @@ func (s *Service) HasActivePooledSKU(productID uint) (bool, error) {
 	return false, nil
 }
 
+// IsSKUPooled 判断单个本地 SKU 是否启用了有效供货池候选源。
+func (s *Service) IsSKUPooled(localSKUID uint) (bool, error) {
+	if s == nil || s.repo == nil || localSKUID == 0 {
+		return false, nil
+	}
+	pol, err := s.repo.GetPoolSKUByLocalSKUID(localSKUID)
+	if err != nil || pol == nil || !pol.Enabled {
+		return false, err
+	}
+	for _, src := range pol.Sources {
+		if src.Enabled && src.UpstreamStatus != supplypooldomain.SourceStatusDeleted {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ListActivePooledSKUsByProductIDs 批量获取指定商品集合下所有已启用供货池的本地 SKU 及其当前有效锚定成本（单次查询防 N+1）。
+// 若 productIDs 为空则返回全站所有已启用池化商品的映射。
+func (s *Service) ListActivePooledSKUsByProductIDs(productIDs []uint) (map[uint]map[uint]decimal.Decimal, error) {
+	out := make(map[uint]map[uint]decimal.Decimal)
+	if s == nil || s.repo == nil {
+		return out, nil
+	}
+	var filterSet map[uint]struct{}
+	if len(productIDs) > 0 {
+		filterSet = make(map[uint]struct{}, len(productIDs))
+		for _, pid := range productIDs {
+			if pid > 0 {
+				filterSet[pid] = struct{}{}
+			}
+		}
+	}
+	policies, err := s.repo.ListAllEnabledPoolSKUs()
+	if err != nil {
+		return out, err
+	}
+	now := time.Now()
+	for _, pol := range policies {
+		if !pol.Enabled || pol.LocalProductID == 0 || pol.LocalSKUID == 0 {
+			continue
+		}
+		if filterSet != nil {
+			if _, ok := filterSet[pol.LocalProductID]; !ok {
+				continue
+			}
+		}
+		hasValidSource := false
+		minEnabledCost := decimal.Zero
+		for _, src := range pol.Sources {
+			if !src.Enabled || src.UpstreamStatus == supplypooldomain.SourceStatusDeleted {
+				continue
+			}
+			hasValidSource = true
+			if src.EffectiveCost.Decimal.IsPositive() && (minEnabledCost.IsZero() || src.EffectiveCost.Decimal.LessThan(minEnabledCost)) {
+				minEnabledCost = src.EffectiveCost.Decimal
+			}
+		}
+		if !hasValidSource {
+			continue
+		}
+		effCost := minEnabledCost
+		if anchor := supplypooldomain.SelectAnchorSource(pol.Sources, now); anchor != nil && anchor.EffectiveCost.Decimal.IsPositive() {
+			effCost = anchor.EffectiveCost.Decimal
+		}
+		if out[pol.LocalProductID] == nil {
+			out[pol.LocalProductID] = make(map[uint]decimal.Decimal)
+		}
+		out[pol.LocalProductID][pol.LocalSKUID] = effCost
+	}
+	return out, nil
+}
+
+// ResolveInternalTransferPrice 计算内部共享主仓划拨单价：优先采用供货池实时锚定成本，否则回退本地 SKU 基准成本（0 成本按 0.01 名义凭证价）。
+func (s *Service) ResolveInternalTransferPrice(localSKUID uint, fallbackCost decimal.Decimal) decimal.Decimal {
+	cost := fallbackCost
+	if s != nil && localSKUID > 0 {
+		if poolCost := s.resolveSKUEffectiveCost(localSKUID); poolCost.IsPositive() {
+			cost = poolCost
+		}
+	}
+	return supplypooldomain.ResolveInternalWarehouseTransferPrice(cost)
+}
+
 // CheckOrderEligibility 下单前对池化 SKU 执行库存与整单毛利守卫预检。
 // 返回 pooled=false 表示该 SKU 未启用供货池，调用方应走商品原有的本地 auto / manual 校验。
 func (s *Service) CheckOrderEligibility(ctx context.Context, localSKUID uint, quantity int, buyerUnitPrice decimal.Decimal) (bool, error) {

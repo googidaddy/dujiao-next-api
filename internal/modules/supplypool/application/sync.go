@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +19,12 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const fullSyncWindow = 24 * time.Hour
+const (
+	fullSyncWindow                     = 24 * time.Hour
+	DefaultUpstreamLowBalanceThreshold = "30.00"
+	upstreamBalanceProbeInterval       = 15 * time.Minute
+	upstreamLowBalanceAlertCooldown    = 6 * time.Hour
+)
 
 // SyncAll 按连接批量同步供货池全部候选源库存与成本，并自动按锚定源重算本地 SKU 售价。
 func (s *Service) SyncAll(cfg settingsintegration.UpstreamSyncConfig) error {
@@ -199,7 +205,53 @@ func (s *Service) syncConnectionSources(
 	if isFull {
 		_ = cache.SetString(ctx, lastFullKey, startAt.Format(time.RFC3339), 7*24*time.Hour)
 	}
+	s.probeConnectionLowBalance(ctx, connInfo, adapter)
 	return touchedSKUs, nil
+}
+
+// probeConnectionLowBalance 在供货池同步周期内每 15 分钟顺带静默核验一次上游连接可用余额；
+// 当余额低于预警线（默认 30.00）时触发 6 小时去重的通知中心告警，充值恢复 >= 30.00 后自动解除冷却锁。
+func (s *Service) probeConnectionLowBalance(ctx context.Context, connInfo *supplypoolcontract.ConnectionInfo, adapter upstream.Adapter) {
+	if s == nil || s.alerts == nil || connInfo == nil || adapter == nil || connInfo.ID == 0 {
+		return
+	}
+	probeKey := fmt.Sprintf("supplypool:balance_probe:%d", connInfo.ID)
+	if ok, err := cache.SetNX(ctx, probeKey, "1", upstreamBalanceProbeInterval); err == nil && !ok {
+		return
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	pingRes, err := adapter.Ping(pingCtx)
+	cancel()
+	if err != nil || pingRes == nil {
+		return
+	}
+	balStr := strings.TrimSpace(pingRes.Balance)
+	if balStr == "" {
+		return
+	}
+	bal, parseErr := decimal.NewFromString(balStr)
+	if parseErr != nil {
+		return
+	}
+	threshold := decimal.RequireFromString(DefaultUpstreamLowBalanceThreshold)
+	alertKey := fmt.Sprintf("supplypool:low_balance_alert:%d", connInfo.ID)
+	if bal.GreaterThanOrEqual(threshold) {
+		_ = cache.Del(ctx, alertKey)
+		return
+	}
+	if sent, aErr := cache.SetNX(ctx, alertKey, "1", upstreamLowBalanceAlertCooldown); aErr != nil || sent {
+		cur := strings.TrimSpace(pingRes.Currency)
+		if cur == "" {
+			cur = constants.SiteCurrencyDefault
+		}
+		s.alerts.NotifyLowBalance(
+			connInfo.ID,
+			connInfo.Name,
+			bal.StringFixed(2),
+			threshold.StringFixed(2),
+			cur,
+		)
+	}
 }
 
 // SyncPoolSKU 实时同步单个本地 SKU 名下所有候选源的最新价格与库存，并重算挂牌售价。
