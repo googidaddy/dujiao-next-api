@@ -39,6 +39,7 @@ import { resolveSkuCodeFromSnapshot, resolveSkuSpecFromSnapshot } from '@/utils/
 import { adminUrl } from '@/utils/adminBase'
 import { confirmAction } from '@/utils/confirm'
 import { buildItemRefundAllocation, calcItemProfit, toNumber } from '@/utils/orderProfit'
+import QuickFulfillButton from '@/extensions/maimen/components/QuickFulfillButton.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -673,6 +674,12 @@ const handleOpenFulfillment = (order: AdminOrder, parentId?: number) => {
   emit('openFulfillment', order, parentId)
 }
 
+const handleQuickFulfillDelivered = async () => {
+  if (!selectedOrder.value) return
+  await fetchOrderDetail(Number(selectedOrder.value.id))
+  emit('refresh')
+}
+
 // Watch for the order prop to trigger detail fetch
 watch(
   () => props.order,
@@ -716,6 +723,7 @@ watch(
           {{ detailError }}
         </div>
         <div v-else-if="selectedOrder" class="space-y-6">
+          <QuickFulfillButton :order="selectedOrder" @delivered="handleQuickFulfillDelivered" />
           <!-- 2026 全链路三方穿透拓扑卡片（仅对代理/分销或外部供货链路订单展现，商城纯本地零售单保持原样） -->
           <div
             v-if="hasChainTrace(selectedOrder) && selectedOrder.trace"

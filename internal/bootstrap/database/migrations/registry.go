@@ -111,6 +111,7 @@ func AutoMigrate() error {
 		&supplypooldomain.CardBatchCost{},
 		&supplypooldomain.OrderCostSnapshot{},
 		&supplypooldomain.ProductPayloadRule{},
+		&supplypooldomain.ManualDeliverySKUConfig{},
 		&procurementdomain.Order{},
 		&downstreamcallbackdomain.OrderRef{},
 		&reconciliationdomain.Job{},

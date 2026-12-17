@@ -50,6 +50,23 @@ describe('Maimen 2026 decoupled extension module & Orders anti-misclick contract
     expect(typeof adminAPI.getCardBatchCosts).toBe('function')
     expect(typeof adminAPI.getOrderCostOverride).toBe('function')
     expect(typeof adminAPI.grantApiCredential).toBe('function')
+    expect(typeof adminAPI.getManualQuickFulfillConfig).toBe('function')
+    expect(typeof adminAPI.quickDeliverManualOrder).toBe('function')
+  })
+
+  it('mounts QuickFulfillButton inside OrderDetailDialog via single-line extension seam', () => {
+    const detailVue = readFileSync(
+      resolve(__dirname, '../../views/admin/components/OrderDetailDialog.vue'),
+      'utf-8',
+    )
+    expect(detailVue).toContain('<QuickFulfillButton')
+    expect(detailVue).toContain("from '@/extensions/maimen/components/QuickFulfillButton.vue'")
+    const quickVue = readFileSync(
+      resolve(__dirname, './components/QuickFulfillButton.vue'),
+      'utf-8',
+    )
+    expect(quickVue).toContain("getManualQuickFulfillConfig")
+    expect(quickVue).toContain("quickDeliverManualOrder")
   })
 
   it('merges Maimen admin locale overlays into all 3 languages', () => {
@@ -57,6 +74,8 @@ describe('Maimen 2026 decoupled extension module & Orders anti-misclick contract
       expect(i18n.global.te('agentPricing.title', loc)).toBe(true)
       expect(i18n.global.te('supplyPool.title', loc)).toBe(true)
       expect(i18n.global.te('admin.cardSecrets.batchCostEditBtn', loc)).toBe(true)
+      expect(i18n.global.te('quickFulfill.title', loc)).toBe(true)
+      expect(i18n.global.te('quickFulfill.prefixFixed', loc)).toBe(true)
     }
   })
 })

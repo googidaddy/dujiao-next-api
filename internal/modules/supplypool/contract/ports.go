@@ -26,6 +26,15 @@ var (
 	ErrAgentTierNotFound     = errors.New("agent tier not found")
 	ErrAgentTierSlugExists   = errors.New("agent tier slug already exists")
 	ErrAgentPriceBelowCost   = errors.New("agent tier price is below effective cost floor")
+
+	ErrManualQuickFulfillNotFound       = errors.New("manual quick fulfill order not found")
+	ErrManualQuickFulfillNotEligible    = errors.New("manual quick fulfill order not eligible")
+	ErrManualQuickFulfillAlreadyDone    = errors.New("manual quick fulfill order already fulfilled")
+	ErrManualQuickFulfillStatusInvalid  = errors.New("manual quick fulfill order status invalid")
+	ErrManualQuickFulfillSKUMismatch    = errors.New("manual quick fulfill sku mismatch")
+	ErrManualQuickFulfillPrefixMismatch = errors.New("manual quick fulfill prefix mismatch")
+	ErrManualQuickFulfillQtyMismatch    = errors.New("manual quick fulfill quantity mismatch")
+	ErrManualQuickFulfillInvalid        = errors.New("manual quick fulfill invalid input")
 )
 
 // StockSnapshot 单个本地 SKU 的池化库存视图。
@@ -106,6 +115,10 @@ type Repository interface {
 
 	GetProductPayloadRule(productID uint) (*supplypooldomain.ProductPayloadRule, error)
 	UpsertProductPayloadRule(rule *supplypooldomain.ProductPayloadRule) error
+
+	GetManualDeliverySKUConfig(skuID uint) (*supplypooldomain.ManualDeliverySKUConfig, error)
+	ListManualDeliverySKUConfigs() ([]supplypooldomain.ManualDeliverySKUConfig, error)
+	UpsertManualDeliverySKUConfig(cfg *supplypooldomain.ManualDeliverySKUConfig) error
 }
 
 // ConnectionInfo 上游连接轻量信息。
@@ -293,6 +306,31 @@ type DeliveryOutcome struct {
 	DurablePayment bool
 	NotifyOrderID  uint
 	UserID         uint
+}
+
+// ManualQuickFulfillItem 快捷发货目标叶子订单的商品项快照。
+type ManualQuickFulfillItem struct {
+	ProductID       uint
+	SKUID           uint
+	Quantity        int
+	FulfillmentType string
+}
+
+// ManualQuickFulfillOrder 快捷发货订单快照：父订单会自动解析为唯一叶子子订单，多子订单标记为不可用。
+type ManualQuickFulfillOrder struct {
+	OrderID        uint
+	OrderNo        string
+	ParentID       *uint
+	Status         string
+	HasFulfillment bool
+	MultiChild     bool
+	Items          []ManualQuickFulfillItem
+}
+
+// ManualQuickFulfillBridge 为人工快捷发货提供订单读取与人工交付写入端口（复用 fulfillment.CreateManual 语义）。
+type ManualQuickFulfillBridge interface {
+	GetManualQuickFulfillOrder(orderID uint) (*ManualQuickFulfillOrder, error)
+	CreateManualQuickFulfillment(orderID, adminID uint, payload string) error
 }
 
 // OrderDeliveryBridge 负责读取订单、消费 Tier 0 本地卡密及事务安全写入最终合并交付单。

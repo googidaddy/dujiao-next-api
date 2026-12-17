@@ -570,6 +570,37 @@ const localeOverlay: Record<string, unknown> = {
       "section2Body": "You solemnly commit that you will NOT use this system to perform, assist, or in any disguised form perform any acts violating applicable laws, regulations, administrative supervision, public interests, or the legitimate rights of third parties; nor will you use this system for money laundering, fraud, gambling, pornography, narcotics, weapons trade, IP infringement, sanctions evasion, illegal cross-border fund transfer, or any other illegal scenarios.",
       "section3Body": "You understand and agree that, as the deployer and operator of this system, you will solely and fully bear all legal, tax, consumer-dispute, and regulatory-compliance responsibilities arising from your deployment, operation, charging, refund, customer service, and any other commercial conduct, independent of upstream project authors, contributors, and any upstream dependencies."
     }
+  },
+  "quickFulfill": {
+    "button": "Quick deliver",
+    "title": "Quick deliver",
+    "subtitle": "Order {orderNo}",
+    "product": "Product",
+    "lockedSku": "Product / SKU",
+    "spec": "Spec",
+    "quantity": "Quantity",
+    "quantityUnit": "{count} card(s)",
+    "prefixFixed": "Prefix (fixed)",
+    "rechargeUrlFixed": "Recharge URL (fixed)",
+    "cardCode": "Card code",
+    "cardHint": "Paste a raw code or a full code with prefix",
+    "placeholderOne": "Paste upstream card code, e.g. {prefix}-XXXX-XXXX-XXXX-XXXX",
+    "placeholderMany": "One card code per line, {count} required",
+    "pasteClipboard": "Paste",
+    "pasteFailed": "Unable to read clipboard; long-press the input to paste",
+    "filledCount": "{filled} / {total} filled",
+    "filledNeedMore": "{filled} / {total} filled ({missing} more needed)",
+    "filledTooMany": "{filled} / {total} filled (too many)",
+    "prefixMismatch": "Card prefix does not match this SKU's fixed prefix ({prefix}). Please check the upstream card code.",
+    "previewTitle": "Delivery content preview (auto-generated)",
+    "previewMeta": "{count} block(s)",
+    "previewEmpty": "Paste card codes to generate the delivery content automatically",
+    "cancel": "Cancel",
+    "submit": "Confirm delivery",
+    "submitting": "Delivering...",
+    "success": "Delivered successfully",
+    "failed": "Quick delivery failed, please try again",
+    "autoLock": "Auto-locked"
   }
 }
 

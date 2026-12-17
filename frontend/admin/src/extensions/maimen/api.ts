@@ -500,6 +500,10 @@ export function createMaimenAdminAPI(api: typeof ApiClient) {
     getOrderCostOverride: (orderId: number) => api.get(`/admin/supply-pool/orders/${orderId}/cost-override`),
     saveOrderCostOverride: (orderId: number, data: { total_cost: number; note?: string; clear_override?: boolean }) =>
       api.put(`/admin/supply-pool/orders/${orderId}/cost-override`, data),
+    getManualQuickFulfillConfig: (orderId: number) =>
+      api.get(`/admin/manual-fulfillment/orders/${orderId}/quick-config`),
+    quickDeliverManualOrder: (orderId: number, data: { sku_id: number; secret: string }) =>
+      api.post(`/admin/manual-fulfillment/orders/${orderId}/quick-deliver`, data),
 
     // API 凭证代理扩展方法
     grantApiCredential: (data: {

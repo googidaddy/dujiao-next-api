@@ -15,6 +15,7 @@ describe('SupplyPool, AgentPricing & Full-Chain Order Trace tri-lingual i18n cov
     '../extensions/maimen/components/MaimenOrderActions.vue',
     '../extensions/maimen/components/MaimenBatchCostPills.vue',
     '../extensions/maimen/components/MaimenBatchCostModal.vue',
+    '../extensions/maimen/components/QuickFulfillButton.vue',
     '../extensions/maimen/agent-pricing/AgentAnnouncementModal.vue',
     '../extensions/maimen/agent-pricing/AgentBatchExposureModal.vue',
     '../extensions/maimen/agent-pricing/AgentGrantModal.vue',

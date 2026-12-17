@@ -570,6 +570,37 @@ const localeOverlay: Record<string, unknown> = {
       "section2Body": "您鄭重承諾：不會利用本系統實施、協助實施或以任何形式變相實施任何違反適用法律法規、行政監管要求、社會公共利益或第三方合法權益的行為；不會將本系統用於洗錢、詐欺、賭博、色情、毒品、武器交易、侵犯智慧財產權、規避制裁、非法跨境資金轉移等任何違法犯罪場景。",
       "section3Body": "您理解並同意：作為本系統的部署者與運營者，您將獨立、完整地承擔因部署、運營、收費、退款、客戶服務及全部商業行為所產生的法律責任、稅務責任、消費者糾紛處理與監管合規風險，與上游專案作者、貢獻者及任何上游依賴方無關。"
     }
+  },
+  "quickFulfill": {
+    "button": "快捷發貨",
+    "title": "快捷發貨",
+    "subtitle": "訂單 {orderNo}",
+    "product": "商品",
+    "lockedSku": "商品 / SKU",
+    "spec": "規格",
+    "quantity": "數量",
+    "quantityUnit": "{count} 張卡密",
+    "prefixFixed": "前綴（固定）",
+    "rechargeUrlFixed": "儲值網站（固定）",
+    "cardCode": "卡密",
+    "cardHint": "支援貼上裸卡密或帶前綴完整卡密",
+    "placeholderOne": "貼上上游卡密，例如：{prefix}-XXXX-XXXX-XXXX-XXXX",
+    "placeholderMany": "每行一張卡密，共需 {count} 張",
+    "pasteClipboard": "貼上",
+    "pasteFailed": "無法讀取剪貼簿，請長按輸入框貼上",
+    "filledCount": "已填寫 {filled} / {total}",
+    "filledNeedMore": "已填寫 {filled} / {total}（還需 {missing} 張）",
+    "filledTooMany": "已填寫 {filled} / {total}（超出數量）",
+    "prefixMismatch": "卡密前綴與目前 SKU 固定前綴（{prefix}）不一致，請檢查是否選錯上游卡密",
+    "previewTitle": "交付內容預覽（自動產生）",
+    "previewMeta": "共 {count} 組",
+    "previewEmpty": "填寫卡密後自動產生，無需手動輸入模板",
+    "cancel": "取消",
+    "submit": "確認發貨",
+    "submitting": "發貨中...",
+    "success": "發貨成功",
+    "failed": "快捷發貨失敗，請重試",
+    "autoLock": "自動鎖定"
   }
 }
 

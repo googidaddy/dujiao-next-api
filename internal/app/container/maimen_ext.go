@@ -17,13 +17,14 @@ func (c *Container) initMaimenIntegrationExtensions() {
 		c.SupplyPoolBridge.SetRefunder(supplypooladapters.NewRefundAdapter(c.OrderStore, c.OrderRefundService))
 	}
 	c.SupplyPoolService = supplypoolapp.NewService(supplypoolapp.Options{
-		Repository:  c.SupplyPoolRepo,
-		Connections: supplypooladapters.NewConnectionGateway(c.SiteConnectionService),
-		Catalog:     c.SupplyPoolBridge,
-		Delivery:    c.SupplyPoolBridge,
-		Queue:       supplypooladapters.NewTaskQueue(c.QueueClient),
-		Alerts:      supplypooladapters.NewAlertNotifier(c.NotificationService),
-		Settings:    c.SettingService,
+		Repository:   c.SupplyPoolRepo,
+		Connections:  supplypooladapters.NewConnectionGateway(c.SiteConnectionService),
+		Catalog:      c.SupplyPoolBridge,
+		Delivery:     c.SupplyPoolBridge,
+		Queue:        supplypooladapters.NewTaskQueue(c.QueueClient),
+		Alerts:       supplypooladapters.NewAlertNotifier(c.NotificationService),
+		Settings:     c.SettingService,
+		QuickFulfill: supplypooladapters.NewQuickFulfillAdapter(c.OrderStore, c.FulfillmentService),
 	})
 	c.OrderService.SetSupplyPoolService(c.SupplyPoolService)
 }

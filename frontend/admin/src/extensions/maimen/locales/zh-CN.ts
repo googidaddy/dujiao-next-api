@@ -570,6 +570,37 @@ const localeOverlay: Record<string, unknown> = {
       "section2Body": "您郑重承诺：不会利用本系统实施、协助实施或以任何形式变相实施任何违反适用法律法规、行政监管要求、社会公共利益或第三方合法权益的行为；不会将本系统用于洗钱、欺诈、赌博、色情、毒品、武器交易、侵犯知识产权、规避制裁、非法跨境资金转移等任何违法犯罪场景。",
       "section3Body": "您理解并同意：作为本系统的部署者与运营者，您将独立、完整地承担因部署、运营、收费、退款、客户服务及全部商业行为所产生的法律责任、税务责任、消费者纠纷处理与监管合规风险，与上游项目作者、贡献者及任何上游依赖方无关。"
     }
+  },
+  "quickFulfill": {
+    "button": "快捷发货",
+    "title": "快捷发货",
+    "subtitle": "订单 {orderNo}",
+    "product": "商品",
+    "lockedSku": "商品 / SKU",
+    "spec": "规格",
+    "quantity": "数量",
+    "quantityUnit": "{count} 张卡密",
+    "prefixFixed": "前缀（固定）",
+    "rechargeUrlFixed": "充值网站（固定）",
+    "cardCode": "卡密",
+    "cardHint": "支持粘贴裸卡密或带前缀完整卡密",
+    "placeholderOne": "粘贴上游卡密，例如：{prefix}-XXXX-XXXX-XXXX-XXXX",
+    "placeholderMany": "每行一张卡密，共需 {count} 张",
+    "pasteClipboard": "粘贴",
+    "pasteFailed": "无法读取剪贴板，请长按输入框粘贴",
+    "filledCount": "已填写 {filled} / {total}",
+    "filledNeedMore": "已填写 {filled} / {total}（还需 {missing} 张）",
+    "filledTooMany": "已填写 {filled} / {total}（超出数量）",
+    "prefixMismatch": "卡密前缀与当前 SKU 固定前缀（{prefix}）不一致，请检查是否选错上游卡密",
+    "previewTitle": "交付内容预览（自动生成）",
+    "previewMeta": "共 {count} 组",
+    "previewEmpty": "填写卡密后自动生成，无需手动输入模板",
+    "cancel": "取消",
+    "submit": "确认发货",
+    "submitting": "发货中...",
+    "success": "发货成功",
+    "failed": "快捷发货失败，请重试",
+    "autoLock": "自动锁定"
   }
 }
 

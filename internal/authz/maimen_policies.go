@@ -10,12 +10,16 @@ func applyMaimenRolePolicies(seeds []RoleSeed) []RoleSeed {
 			{Object: "/admin/supply-pool/orders/:order_id/cost-override", Action: "GET"},
 			{Object: "/admin/supply-pool/orders/:order_id/cost-override", Action: "PUT"},
 			{Object: "/admin/supply-pool/products/:product_id/payload-rule", Action: "PUT"},
+			{Object: "/admin/manual-fulfillment/orders/:order_id/quick-config", Action: "GET"},
+			{Object: "/admin/manual-fulfillment/orders/:order_id/quick-deliver", Action: "POST"},
 		},
 		"support": {
 			{Object: "/admin/supply-pool/order-trace/:order_id", Action: "GET"},
 			{Object: "/admin/supply-pool/mto-orders/:order_id/deliver", Action: "POST"},
 			{Object: "/admin/supply-pool/orders/:order_id/cost-override", Action: "GET"},
 			{Object: "/admin/supply-pool/orders/:order_id/cost-override", Action: "PUT"},
+			{Object: "/admin/manual-fulfillment/orders/:order_id/quick-config", Action: "GET"},
+			{Object: "/admin/manual-fulfillment/orders/:order_id/quick-deliver", Action: "POST"},
 		},
 		"integration": {
 			{Object: "/admin/api-credentials/grant", Action: "POST"},
@@ -55,6 +59,8 @@ func applyMaimenRolePolicies(seeds []RoleSeed) []RoleSeed {
 			{Object: "/admin/supply-pool/batch-costs", Action: "GET"},
 			{Object: "/admin/supply-pool/batch-costs/:batch_id", Action: "PUT"},
 			{Object: "/admin/products", Action: "GET"},
+			{Object: "/admin/manual-fulfillment/orders/:order_id/quick-config", Action: "GET"},
+			{Object: "/admin/manual-fulfillment/orders/:order_id/quick-deliver", Action: "POST"},
 		},
 		"finance": {
 			{Object: "/admin/supply-pool/order-trace/:order_id", Action: "GET"},

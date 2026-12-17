@@ -51,6 +51,8 @@ type SupplyPoolUseCase interface {
 	ListCardBatchCosts(batchIDs []uint) (map[uint]supplypooldomain.CardBatchCost, error)
 	GetOrderCostOverride(orderID uint) (*supplypoolcontract.OrderCostOverrideView, error)
 	OverrideOrderCost(orderID uint, totalCost decimal.Decimal, note string, clearOverride bool) (*supplypoolcontract.OrderCostOverrideView, error)
+	GetManualQuickFulfillConfig(orderID uint) (*supplypoolapp.ManualQuickFulfillOrderView, error)
+	QuickDeliverManualOrder(orderID, adminID, skuID uint, rawSecret string) (*supplypoolapp.ManualQuickFulfillResult, error)
 }
 
 type AdminHandler struct {

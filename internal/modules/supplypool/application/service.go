@@ -26,26 +26,28 @@ type SettingsReader interface {
 }
 
 type Options struct {
-	Repository  supplypoolcontract.Repository
-	Connections supplypoolcontract.ConnectionGateway
-	Catalog     supplypoolcontract.CatalogBridge
-	Delivery    supplypoolcontract.OrderDeliveryBridge
-	Trace       supplypoolcontract.TraceBridge
-	Queue       supplypoolcontract.TaskQueue
-	Alerts      supplypoolcontract.AlertNotifier
-	Settings    SettingsReader
+	Repository   supplypoolcontract.Repository
+	Connections  supplypoolcontract.ConnectionGateway
+	Catalog      supplypoolcontract.CatalogBridge
+	Delivery     supplypoolcontract.OrderDeliveryBridge
+	Trace        supplypoolcontract.TraceBridge
+	Queue        supplypoolcontract.TaskQueue
+	Alerts       supplypoolcontract.AlertNotifier
+	Settings     SettingsReader
+	QuickFulfill supplypoolcontract.ManualQuickFulfillBridge
 }
 
 // Service 编排智能供货池的配置、增量同步、按买方结算价库存覆盖、独立代理阶梯定价、贪心拆单采购与异常收尾。
 type Service struct {
-	repo        supplypoolcontract.Repository
-	connections supplypoolcontract.ConnectionGateway
-	catalog     supplypoolcontract.CatalogBridge
-	delivery    supplypoolcontract.OrderDeliveryBridge
-	trace       supplypoolcontract.TraceBridge
-	queue       supplypoolcontract.TaskQueue
-	alerts      supplypoolcontract.AlertNotifier
-	settings    SettingsReader
+	repo         supplypoolcontract.Repository
+	connections  supplypoolcontract.ConnectionGateway
+	catalog      supplypoolcontract.CatalogBridge
+	delivery     supplypoolcontract.OrderDeliveryBridge
+	trace        supplypoolcontract.TraceBridge
+	queue        supplypoolcontract.TaskQueue
+	alerts       supplypoolcontract.AlertNotifier
+	settings     SettingsReader
+	quickFulfill supplypoolcontract.ManualQuickFulfillBridge
 }
 
 var (
@@ -61,14 +63,15 @@ func NewService(opts Options) *Service {
 		}
 	}
 	return &Service{
-		repo:        opts.Repository,
-		connections: opts.Connections,
-		catalog:     opts.Catalog,
-		delivery:    opts.Delivery,
-		trace:       traceBridge,
-		queue:       opts.Queue,
-		alerts:      opts.Alerts,
-		settings:    opts.Settings,
+		repo:         opts.Repository,
+		connections:  opts.Connections,
+		catalog:      opts.Catalog,
+		delivery:     opts.Delivery,
+		trace:        traceBridge,
+		queue:        opts.Queue,
+		alerts:       opts.Alerts,
+		settings:     opts.Settings,
+		quickFulfill: opts.QuickFulfill,
 	}
 }
 
@@ -85,9 +88,9 @@ type ProductPoolSKUItem struct {
 }
 
 type ProductPoolOverview struct {
-	Product     supplypoolcontract.LocalProductView    `json:"product"`
-	Items       []ProductPoolSKUItem                   `json:"items"`
-	PayloadRule *supplypooldomain.ProductPayloadRule   `json:"payload_rule,omitempty"`
+	Product     supplypoolcontract.LocalProductView  `json:"product"`
+	Items       []ProductPoolSKUItem                 `json:"items"`
+	PayloadRule *supplypooldomain.ProductPayloadRule `json:"payload_rule,omitempty"`
 }
 
 type SaveSKUPolicyInput struct {

@@ -41,6 +41,8 @@ func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 	admin.PUT("/supply-pool/batch-costs/:batch_id", handler.SaveCardBatchCost)
 	admin.GET("/supply-pool/orders/:order_id/cost-override", handler.GetOrderCostOverride)
 	admin.PUT("/supply-pool/orders/:order_id/cost-override", handler.SaveOrderCostOverride)
+	admin.GET("/manual-fulfillment/orders/:order_id/quick-config", handler.GetManualQuickFulfillConfig)
+	admin.POST("/manual-fulfillment/orders/:order_id/quick-deliver", handler.QuickDeliverManualOrder)
 }
 
 // RegisterUserAgentRoutes 注册用户端隐身代理工作台接口（需登录 JWT 鉴权，写与查态接口额外挂载独立用户级限流）。
