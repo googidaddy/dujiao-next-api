@@ -3,6 +3,7 @@ package orderwiring
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
@@ -36,6 +37,7 @@ import (
 	settingsstorefront "github.com/dujiao-next/internal/modules/settings/schema/storefront"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	"github.com/dujiao-next/internal/queue"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 	"github.com/dujiao-next/internal/shared/money"
 )
 
@@ -304,12 +306,21 @@ func (a orderAdminOrderLookupAdapter) GetByID(id uint) (*orderdomain.Order, erro
 }
 
 type orderAdminStatusEmailAdapter struct {
-	queue *queue.Client
+	queue  *queue.Client
+	orders ordercontract.Store
 }
 
 func (a orderAdminStatusEmailAdapter) EnqueueOrderStatusEmail(orderID uint, status string, refundRecordID uint) error {
-	if a.queue == nil {
+	if a.queue == nil || orderID == 0 {
 		return nil
+	}
+	if a.orders != nil {
+		if receiverEmail, err := a.orders.ResolveReceiverEmailByOrderID(orderID); err == nil {
+			receiverEmail = strings.TrimSpace(receiverEmail)
+			if receiverEmail == "" || mailpolicy.IsNonDeliverableEmail(receiverEmail) {
+				return nil
+			}
+		}
 	}
 	return a.queue.EnqueueOrderStatusEmail(queue.OrderStatusEmailPayload{
 		OrderID:        orderID,

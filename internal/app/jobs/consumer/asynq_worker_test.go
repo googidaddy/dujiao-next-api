@@ -406,6 +406,98 @@ func TestHandleOrderStatusEmailSkipsCanceledRegisteredOrderWhenPayloadStatusEmpt
 	}
 }
 
+func TestHandleOrderStatusEmailSkipsInternalBridgeAndMachineUpstreamAPIOrders(t *testing.T) {
+	t.Run("internal_sync_system_local_receiver_skipped", func(t *testing.T) {
+		order := &orderdomain.Order{
+			ID:         201,
+			OrderNo:    "DJ-BRIDGE-201",
+			GuestEmail: "internal-sync-185101@system.local",
+			Status:     constants.OrderStatusDelivered,
+			Currency:   "CNY",
+		}
+		task, err := queue.NewOrderStatusEmailTask(queue.OrderStatusEmailPayload{OrderID: order.ID, Status: constants.OrderStatusDelivered})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sender := &orderStatusEmailSenderStub{}
+		worker := &Consumer{Container: &container.Container{}, orderReader: orderStatusEmailWorkerOrderRepoStub{order: order}, emailSender: sender}
+		if err := worker.handleOrderStatusEmail(context.Background(), task); err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+		if sender.calls != 0 {
+			t.Fatalf("expected 0 SMTP sends for internal-sync@system.local, got %d", sender.calls)
+		}
+	})
+
+	t.Run("machine_upstream_api_order_with_real_email_skipped", func(t *testing.T) {
+		parentID := uint(202)
+		order := &orderdomain.Order{
+			ID:         parentID,
+			OrderNo:    "DJ-API-202",
+			GuestEmail: "external-agent@example.com",
+			Status:     constants.OrderStatusDelivered,
+			Currency:   "CNY",
+			Children: []orderdomain.Order{
+				{
+					ID:       203,
+					ParentID: &parentID,
+					OrderNo:  "DJ-API-202-01",
+					Status:   constants.OrderStatusDelivered,
+					Items: []orderdomain.OrderItem{
+						{SKUSnapshotJSON: jsonmap.JSON{"upstream_api_order": true}},
+					},
+				},
+			},
+		}
+		task, err := queue.NewOrderStatusEmailTask(queue.OrderStatusEmailPayload{OrderID: order.ID, Status: constants.OrderStatusDelivered})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sender := &orderStatusEmailSenderStub{}
+		worker := &Consumer{Container: &container.Container{}, orderReader: orderStatusEmailWorkerOrderRepoStub{order: order}, emailSender: sender}
+		if err := worker.handleOrderStatusEmail(context.Background(), task); err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+		if sender.calls != 0 {
+			t.Fatalf("expected 0 SMTP sends for machine upstream API order, got %d", sender.calls)
+		}
+	})
+
+	t.Run("agent_workspace_web_order_keeps_sending", func(t *testing.T) {
+		parentID := uint(204)
+		order := &orderdomain.Order{
+			ID:         parentID,
+			OrderNo:    "DJ-WEB-204",
+			GuestEmail: "web-agent@example.com",
+			Status:     constants.OrderStatusDelivered,
+			Currency:   "CNY",
+			Children: []orderdomain.Order{
+				{
+					ID:       205,
+					ParentID: &parentID,
+					OrderNo:  "DJ-WEB-204-01",
+					Status:   constants.OrderStatusDelivered,
+					Items: []orderdomain.OrderItem{
+						{SKUSnapshotJSON: jsonmap.JSON{"agent_workspace_order": true}},
+					},
+				},
+			},
+		}
+		task, err := queue.NewOrderStatusEmailTask(queue.OrderStatusEmailPayload{OrderID: order.ID, Status: constants.OrderStatusDelivered})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sender := &orderStatusEmailSenderStub{}
+		worker := &Consumer{Container: &container.Container{}, orderReader: orderStatusEmailWorkerOrderRepoStub{order: order}, emailSender: sender}
+		if err := worker.handleOrderStatusEmail(context.Background(), task); err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+		if sender.calls != 1 || sender.to != "web-agent@example.com" {
+			t.Fatalf("expected 1 SMTP send for /agent workspace order, got calls=%d to=%q", sender.calls, sender.to)
+		}
+	})
+}
+
 func TestBuildOrderFulfillmentEmailPayloadFromChildren(t *testing.T) {
 	order := &orderdomain.Order{
 		Children: []orderdomain.Order{

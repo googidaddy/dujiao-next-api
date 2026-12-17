@@ -21,6 +21,7 @@ import (
 	notificationcontract "github.com/dujiao-next/internal/modules/notification/contract"
 	settingsmessaging "github.com/dujiao-next/internal/modules/settings/schema/messaging"
 	"github.com/dujiao-next/internal/shared/mailbrand"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 	"github.com/dujiao-next/internal/telegramidentity"
 )
 
@@ -186,7 +187,7 @@ func (s *Service) SendCustomEmail(toEmail, subject, body string) error {
 }
 
 func (s *Service) sendTextEmail(toEmail, subject, body string, brands ...mailbrand.Brand) error {
-	if telegramidentity.IsPlaceholderEmail(toEmail) {
+	if telegramidentity.IsPlaceholderEmail(toEmail) || mailpolicy.IsNonDeliverableEmail(toEmail) {
 		return nil
 	}
 	brand := firstMailBrand(brands)
@@ -199,7 +200,7 @@ func (s *Service) sendTextEmail(toEmail, subject, body string, brands ...mailbra
 }
 
 func (s *Service) sendEmailWithAttachment(toEmail, subject, body, attachName, attachContent string, brands ...mailbrand.Brand) error {
-	if telegramidentity.IsPlaceholderEmail(toEmail) {
+	if telegramidentity.IsPlaceholderEmail(toEmail) || mailpolicy.IsNonDeliverableEmail(toEmail) {
 		return nil
 	}
 	brand := firstMailBrand(brands)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	usercontract "github.com/dujiao-next/internal/modules/identity/user/contract"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 	"github.com/dujiao-next/internal/shared/passwordpolicy"
 
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
@@ -291,7 +292,7 @@ func (s *Service) SendVerifyCode(ctx context.Context, email, purpose, locale, in
 			releaseCooldown = release
 		}
 
-		if telegramidentity.IsPlaceholderEmail(normalized) {
+		if telegramidentity.IsPlaceholderEmail(normalized) || mailpolicy.IsNonDeliverableEmail(normalized) {
 			return nil
 		}
 		user, err := s.userRepo.GetByEmail(normalized)
@@ -695,7 +696,7 @@ func normalizeUserSuppliedEmail(email string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if telegramidentity.IsPlaceholderEmail(normalized) {
+	if telegramidentity.IsPlaceholderEmail(normalized) || mailpolicy.IsReservedSystemEmail(normalized) {
 		return "", ErrInvalidEmail
 	}
 	return normalized, nil

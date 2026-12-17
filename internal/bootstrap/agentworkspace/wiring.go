@@ -219,10 +219,11 @@ func NewHandler(c *container.Container) *supplypoolhttp.AgentWorkspaceHandler {
 
 			// 6. 创建代理订单（物理隔离推广返利与零售优惠券）
 			ord, err := c.OrderService.CreateOrder(orderapp.CreateOrderInput{
-				UserID:               input.UserID,
-				ApiCredentialID:      cred.ID,
-				IsUpstreamAPIOrder:   true,
-				SkipAutoStockReserve: skipAutoStockReserve,
+				UserID:                input.UserID,
+				ApiCredentialID:       cred.ID,
+				IsUpstreamAPIOrder:    true,
+				IsAgentWorkspaceOrder: true,
+				SkipAutoStockReserve:  skipAutoStockReserve,
 				Items: []orderapp.CreateOrderItem{{
 					ProductID:       prodView.ID,
 					SKUID:           skuView.ID,

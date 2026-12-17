@@ -17,6 +17,7 @@ import (
 	supplypoolcontract "github.com/dujiao-next/internal/modules/supplypool/contract"
 	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	"github.com/dujiao-next/internal/queue"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 	"github.com/dujiao-next/internal/shared/money"
 	"github.com/dujiao-next/internal/telegramidentity"
 	"github.com/hibiken/asynq"
@@ -606,7 +607,10 @@ func (b *Bridge) enqueueOrderDeliveredEmail(orderID uint) {
 		return
 	}
 	var ord orderdomain.Order
-	if err := b.db.Select("user_id", "guest_email").First(&ord, orderID).Error; err != nil {
+	if err := b.db.Select("parent_id", "user_id", "guest_email").First(&ord, orderID).Error; err != nil {
+		return
+	}
+	if b.isMachineUpstreamAPIOrder(orderID, ord.ParentID) {
 		return
 	}
 	email := strings.TrimSpace(ord.GuestEmail)
@@ -616,7 +620,7 @@ func (b *Bridge) enqueueOrderDeliveredEmail(orderID uint) {
 			email = strings.TrimSpace(userEmail)
 		}
 	}
-	if email == "" || telegramidentity.IsPlaceholderEmail(email) {
+	if email == "" || telegramidentity.IsPlaceholderEmail(email) || mailpolicy.IsNonDeliverableEmail(email) {
 		return
 	}
 	if err := b.queue.EnqueueOrderStatusEmail(queue.OrderStatusEmailPayload{
@@ -625,6 +629,58 @@ func (b *Bridge) enqueueOrderDeliveredEmail(orderID uint) {
 	}); err != nil {
 		logger.Warnw("supplypool_enqueue_delivered_email_failed", "order_id", orderID, "error", err)
 	}
+}
+
+func (b *Bridge) isMachineUpstreamAPIOrder(orderID uint, parentID *uint) bool {
+	if b == nil || b.db == nil || orderID == 0 {
+		return false
+	}
+	rootID := orderID
+	if parentID != nil && *parentID > 0 {
+		rootID = *parentID
+	}
+	var items []orderdomain.OrderItem
+	if err := b.db.Model(&orderdomain.OrderItem{}).
+		Select("sku_snapshot_json").
+		Where("deleted_at IS NULL AND (order_id = ? OR order_id IN (?))",
+			rootID,
+			b.db.Model(&orderdomain.Order{}).Select("id").Where("parent_id = ? AND deleted_at IS NULL", rootID),
+		).
+		Find(&items).Error; err == nil {
+		for i := range items {
+			if mailpolicy.SnapshotMarksUpstreamAPIOrder(items[i].SKUSnapshotJSON) {
+				return true
+			}
+			if mailpolicy.SnapshotMarksAgentWorkspaceOrder(items[i].SKUSnapshotJSON) {
+				return false
+			}
+		}
+	}
+	if !b.db.Migrator().HasTable("downstream_order_refs") {
+		return false
+	}
+	var ref struct {
+		DownstreamOrderNo string `gorm:"column:downstream_order_no"`
+		CallbackURL       string `gorm:"column:callback_url"`
+	}
+	if err := b.db.Table("downstream_order_refs").
+		Select("downstream_order_no", "callback_url").
+		Where("order_id = ?", rootID).
+		Take(&ref).Error; err != nil {
+		return false
+	}
+	if mailpolicy.IsAgentWorkspaceDownstreamRef(ref.DownstreamOrderNo, ref.CallbackURL) {
+		return false
+	}
+	if b.db.Migrator().HasTable("order_cost_snapshots") {
+		var webCount int64
+		if err := b.db.Table("order_cost_snapshots").
+			Where("(order_id = ? OR parent_order_id = ?) AND order_source = ?", rootID, rootID, supplypooldomain.OrderSourceAgentWeb).
+			Count(&webCount).Error; err == nil && webCount > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // lockFixedPaymentDeliveryInTx 与 fulfillment/infrastructure/gormstore/payment_guard.go 保持完全一致的加锁序与链上消费核验。

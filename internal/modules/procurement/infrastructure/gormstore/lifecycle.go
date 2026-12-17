@@ -14,6 +14,7 @@ import (
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 	"github.com/dujiao-next/internal/queue"
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 	"github.com/dujiao-next/internal/telegramidentity"
 
 	"github.com/hibiken/asynq"
@@ -198,7 +199,7 @@ func (l *Lifecycle) EnqueueStatusEmail(orderID uint, status string) (bool, error
 	receiverEmail, err := l.resolveReceiverEmail(orderID)
 	if err == nil {
 		receiverEmail = strings.TrimSpace(receiverEmail)
-		if receiverEmail == "" || telegramidentity.IsPlaceholderEmail(receiverEmail) {
+		if receiverEmail == "" || telegramidentity.IsPlaceholderEmail(receiverEmail) || mailpolicy.IsNonDeliverableEmail(receiverEmail) {
 			return true, nil
 		}
 	}
@@ -212,11 +213,14 @@ func (l *Lifecycle) EnqueueStatusEmail(orderID uint, status string) (bool, error
 
 func (l *Lifecycle) resolveReceiverEmail(orderID uint) (string, error) {
 	var order lifecycleOrderRecord
-	if err := l.db.Select("user_id", "guest_email").First(&order, orderID).Error; err != nil {
+	if err := l.db.Select("parent_id", "user_id", "guest_email").First(&order, orderID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", nil
 		}
 		return "", err
+	}
+	if l.isMachineUpstreamAPIOrder(orderID, order.ParentID) {
+		return "", nil
 	}
 	if order.UserID == 0 {
 		return strings.TrimSpace(order.GuestEmail), nil
@@ -229,6 +233,58 @@ func (l *Lifecycle) resolveReceiverEmail(orderID uint) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(user.Email), nil
+}
+
+func (l *Lifecycle) isMachineUpstreamAPIOrder(orderID uint, parentID *uint) bool {
+	if l == nil || l.db == nil || orderID == 0 {
+		return false
+	}
+	rootID := orderID
+	if parentID != nil && *parentID > 0 {
+		rootID = *parentID
+	}
+	var items []orderdomain.OrderItem
+	if err := l.db.Model(&orderdomain.OrderItem{}).
+		Select("sku_snapshot_json").
+		Where("deleted_at IS NULL AND (order_id = ? OR order_id IN (?))",
+			rootID,
+			l.db.Model(&orderdomain.Order{}).Select("id").Where("parent_id = ? AND deleted_at IS NULL", rootID),
+		).
+		Find(&items).Error; err == nil {
+		for i := range items {
+			if mailpolicy.SnapshotMarksUpstreamAPIOrder(items[i].SKUSnapshotJSON) {
+				return true
+			}
+			if mailpolicy.SnapshotMarksAgentWorkspaceOrder(items[i].SKUSnapshotJSON) {
+				return false
+			}
+		}
+	}
+	if !l.db.Migrator().HasTable("downstream_order_refs") {
+		return false
+	}
+	var ref struct {
+		DownstreamOrderNo string `gorm:"column:downstream_order_no"`
+		CallbackURL       string `gorm:"column:callback_url"`
+	}
+	if err := l.db.Table("downstream_order_refs").
+		Select("downstream_order_no", "callback_url").
+		Where("order_id = ?", rootID).
+		Take(&ref).Error; err != nil {
+		return false
+	}
+	if mailpolicy.IsAgentWorkspaceDownstreamRef(ref.DownstreamOrderNo, ref.CallbackURL) {
+		return false
+	}
+	if l.db.Migrator().HasTable("order_cost_snapshots") {
+		var webCount int64
+		if err := l.db.Table("order_cost_snapshots").
+			Where("(order_id = ? OR parent_order_id = ?) AND order_source = ?", rootID, rootID, "agent_web").
+			Count(&webCount).Error; err == nil && webCount > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func calculateParentStatus(children []lifecycleOrderRecord, currentStatus string) string {

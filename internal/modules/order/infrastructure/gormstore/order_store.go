@@ -16,6 +16,7 @@ import (
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	orderriskdomain "github.com/dujiao-next/internal/modules/orderrisk/domain"
 	"github.com/dujiao-next/internal/persistence/gormutil"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -199,17 +200,19 @@ func (r *Store) GetByIDs(ids []uint) ([]orderdomain.Order, error) {
 }
 
 // ResolveReceiverEmailByOrderID 根据订单 ID 解析状态通知的收件邮箱。
+// 纯机器 API 对接单（POST /api/v1/upstream/orders）及不可公网路由的保留域邮箱直接返回空收件人以跳过买家邮件入队。
 func (r *Store) ResolveReceiverEmailByOrderID(orderID uint) (string, error) {
 	if orderID == 0 {
 		return "", nil
 	}
 
 	var orderRow struct {
+		ParentID   *uint
 		UserID     uint
 		GuestEmail string
 	}
 	if err := r.db.Model(&orderdomain.Order{}).
-		Select("user_id", "guest_email").
+		Select("parent_id", "user_id", "guest_email").
 		Where("orders.deleted_at IS NULL AND id = ?", orderID).
 		Take(&orderRow).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -217,8 +220,15 @@ func (r *Store) ResolveReceiverEmailByOrderID(orderID uint) (string, error) {
 		}
 		return "", err
 	}
+	if r.isMachineUpstreamAPIOrder(orderID, orderRow.ParentID) {
+		return "", nil
+	}
 	if orderRow.UserID == 0 {
-		return strings.TrimSpace(orderRow.GuestEmail), nil
+		email := strings.TrimSpace(orderRow.GuestEmail)
+		if mailpolicy.IsNonDeliverableEmail(email) {
+			return "", nil
+		}
+		return email, nil
 	}
 
 	var userRow struct {
@@ -233,7 +243,63 @@ func (r *Store) ResolveReceiverEmailByOrderID(orderID uint) (string, error) {
 		}
 		return "", err
 	}
-	return strings.TrimSpace(userRow.Email), nil
+	email := strings.TrimSpace(userRow.Email)
+	if mailpolicy.IsNonDeliverableEmail(email) {
+		return "", nil
+	}
+	return email, nil
+}
+
+func (r *Store) isMachineUpstreamAPIOrder(orderID uint, parentID *uint) bool {
+	if r == nil || r.db == nil || orderID == 0 {
+		return false
+	}
+	rootID := orderID
+	if parentID != nil && *parentID > 0 {
+		rootID = *parentID
+	}
+	var items []orderdomain.OrderItem
+	if err := r.db.Model(&orderdomain.OrderItem{}).
+		Select("sku_snapshot_json").
+		Where("deleted_at IS NULL AND (order_id = ? OR order_id IN (?))",
+			rootID,
+			r.db.Model(&orderdomain.Order{}).Select("id").Where("parent_id = ? AND deleted_at IS NULL", rootID),
+		).
+		Find(&items).Error; err == nil {
+		for i := range items {
+			if mailpolicy.SnapshotMarksUpstreamAPIOrder(items[i].SKUSnapshotJSON) {
+				return true
+			}
+			if mailpolicy.SnapshotMarksAgentWorkspaceOrder(items[i].SKUSnapshotJSON) {
+				return false
+			}
+		}
+	}
+	if !r.db.Migrator().HasTable("downstream_order_refs") {
+		return false
+	}
+	var ref struct {
+		DownstreamOrderNo string `gorm:"column:downstream_order_no"`
+		CallbackURL       string `gorm:"column:callback_url"`
+	}
+	if err := r.db.Table("downstream_order_refs").
+		Select("downstream_order_no", "callback_url").
+		Where("order_id = ?", rootID).
+		Take(&ref).Error; err != nil {
+		return false
+	}
+	if mailpolicy.IsAgentWorkspaceDownstreamRef(ref.DownstreamOrderNo, ref.CallbackURL) {
+		return false
+	}
+	if r.db.Migrator().HasTable("order_cost_snapshots") {
+		var webCount int64
+		if err := r.db.Table("order_cost_snapshots").
+			Where("(order_id = ? OR parent_order_id = ?) AND order_source = ?", rootID, rootID, "agent_web").
+			Count(&webCount).Error; err == nil && webCount > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // GetByIDAndUser 获取用户订单详情

@@ -7,6 +7,7 @@ import (
 	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 
 	"github.com/dujiao-next/internal/config"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 	"github.com/dujiao-next/internal/telegramidentity"
 )
 
@@ -52,7 +53,7 @@ func EnqueueStatusEmailTaskIfEligible(
 		if receiverEmail == "" {
 			return true, nil
 		}
-		if telegramidentity.IsPlaceholderEmail(receiverEmail) {
+		if telegramidentity.IsPlaceholderEmail(receiverEmail) || mailpolicy.IsNonDeliverableEmail(receiverEmail) {
 			return true, nil
 		}
 	}

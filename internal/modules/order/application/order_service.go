@@ -159,19 +159,20 @@ func NewOrderService(opts OrderServiceOptions) *OrderService {
 
 // CreateOrderInput 创建订单输入
 type CreateOrderInput struct {
-	UserID               uint
-	ApiCredentialID      uint
-	IsUpstreamAPIOrder   bool
-	SkipAutoStockReserve bool // MTO 超额直采代理单：0 锁本地现货，支付后直接进入 fulfilling 待站长整单直发
-	Tenant               resellercontract.TenantContext
-	Items                []CreateOrderItem
-	CouponCode           string
-	AffiliateCode        string
-	AffiliateVisitorKey  string
-	ClientIP             string
-	ManualFormData       map[string]jsonmap.JSON
-	SkipRiskControl      bool // 完全跳过风控（下游订单）
-	SkipIPRiskControl    bool // 跳过 IP 维度风控（渠道/Bot 订单）
+	UserID                uint
+	ApiCredentialID       uint
+	IsUpstreamAPIOrder    bool
+	IsAgentWorkspaceOrder bool // 区分隐身 /agent 网页工作台下单与 POST /api/v1/upstream/orders 纯机器 API 对接单
+	SkipAutoStockReserve  bool // MTO 超额直采代理单：0 锁本地现货，支付后直接进入 fulfilling 待站长整单直发
+	Tenant                resellercontract.TenantContext
+	Items                 []CreateOrderItem
+	CouponCode            string
+	AffiliateCode         string
+	AffiliateVisitorKey   string
+	ClientIP              string
+	ManualFormData        map[string]jsonmap.JSON
+	SkipRiskControl       bool // 完全跳过风控（下游订单）
+	SkipIPRiskControl     bool // 跳过 IP 维度风控（渠道/Bot 订单）
 }
 
 // CreateGuestOrderInput 游客创建订单输入
@@ -253,19 +254,20 @@ func (s *OrderService) CreateOrder(input CreateOrderInput) (*orderdomain.Order, 
 		return nil, ErrInvalidOrderItem
 	}
 	return s.createOrder(orderCreateParams{
-		UserID:               input.UserID,
-		ApiCredentialID:      input.ApiCredentialID,
-		IsUpstreamAPIOrder:   input.IsUpstreamAPIOrder,
-		SkipAutoStockReserve: input.SkipAutoStockReserve,
-		Tenant:               input.Tenant,
-		Items:                input.Items,
-		CouponCode:           input.CouponCode,
-		AffiliateCode:        input.AffiliateCode,
-		AffiliateVisitorKey:  input.AffiliateVisitorKey,
-		ClientIP:             input.ClientIP,
-		ManualFormData:       input.ManualFormData,
-		SkipRiskControl:      input.SkipRiskControl,
-		SkipIPRiskControl:    input.SkipIPRiskControl,
+		UserID:                input.UserID,
+		ApiCredentialID:       input.ApiCredentialID,
+		IsUpstreamAPIOrder:    input.IsUpstreamAPIOrder,
+		IsAgentWorkspaceOrder: input.IsAgentWorkspaceOrder,
+		SkipAutoStockReserve:  input.SkipAutoStockReserve,
+		Tenant:                input.Tenant,
+		Items:                 input.Items,
+		CouponCode:            input.CouponCode,
+		AffiliateCode:         input.AffiliateCode,
+		AffiliateVisitorKey:   input.AffiliateVisitorKey,
+		ClientIP:              input.ClientIP,
+		ManualFormData:        input.ManualFormData,
+		SkipRiskControl:       input.SkipRiskControl,
+		SkipIPRiskControl:     input.SkipIPRiskControl,
 	})
 }
 
@@ -300,6 +302,7 @@ type orderCreateParams struct {
 	UserID                   uint
 	ApiCredentialID          uint
 	IsUpstreamAPIOrder       bool
+	IsAgentWorkspaceOrder    bool
 	SkipAutoStockReserve     bool
 	GuestEmail               string
 	GuestPassword            string

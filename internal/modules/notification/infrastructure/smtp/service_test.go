@@ -225,6 +225,18 @@ func TestSendTextEmailSkipTelegramPlaceholder(t *testing.T) {
 	if err := service.sendTextEmail("telegram_6059928735@login.local", "subject", "body"); err != nil {
 		t.Fatalf("sendTextEmail() should skip telegram placeholder email, got %v", err)
 	}
+	for _, reserved := range []string{
+		"internal-sync-185101@system.local",
+		"probe@example.invalid",
+		"worker@node.internal",
+	} {
+		if err := service.sendTextEmail(reserved, "subject", "body"); err != nil {
+			t.Fatalf("sendTextEmail(%s) should skip non-deliverable domain, got %v", reserved, err)
+		}
+		if err := service.sendEmailWithAttachment(reserved, "subject", "body", "cards.txt", "code-1"); err != nil {
+			t.Fatalf("sendEmailWithAttachment(%s) should skip non-deliverable domain, got %v", reserved, err)
+		}
+	}
 }
 
 func TestBuildOrderStatusContentFromTemplateIncludesSiteBrand(t *testing.T) {

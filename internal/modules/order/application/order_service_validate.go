@@ -24,6 +24,7 @@ import (
 	supplypooldomain "github.com/dujiao-next/internal/modules/supplypool/domain"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/jsonslice"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 	"github.com/dujiao-next/internal/shared/money"
 
 	"github.com/shopspring/decimal"
@@ -368,6 +369,11 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 			"image":       firstProductImage(product.Images),
 		}
 		if input.IsUpstreamAPIOrder {
+			if input.IsAgentWorkspaceOrder {
+				skuSnapshot[mailpolicy.SnapshotKeyAgentWorkspaceOrder] = true
+			} else {
+				skuSnapshot[mailpolicy.SnapshotKeyUpstreamAPIOrder] = true
+			}
 			if agentTierID > 0 {
 				skuSnapshot["agent_tier_id"] = agentTierID
 			}

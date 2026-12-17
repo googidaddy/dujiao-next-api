@@ -17,6 +17,7 @@ import (
 	"github.com/dujiao-next/internal/queue"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/mailbrand"
+	"github.com/dujiao-next/internal/shared/mailpolicy"
 	"github.com/dujiao-next/internal/telegramidentity"
 	"github.com/hibiken/asynq"
 
@@ -121,6 +122,14 @@ func (c *Consumer) sendOrderStatusEmail(ctx context.Context, payload queue.Order
 		)
 		return nil
 	}
+	if c.isMachineUpstreamAPIOrder(order) {
+		logger.Debugw("worker_order_status_email_skip_upstream_api_order",
+			"order_id", order.ID,
+			"order_no", order.OrderNo,
+			"status", status,
+		)
+		return nil
+	}
 	var receiverEmail string
 	var locale string
 	if order.UserID != 0 {
@@ -141,7 +150,7 @@ func (c *Consumer) sendOrderStatusEmail(ctx context.Context, payload queue.Order
 		logger.Debugw("worker_order_status_email_skip_empty_receiver", "order_id", order.ID, "order_no", order.OrderNo)
 		return nil
 	}
-	if telegramidentity.IsPlaceholderEmail(receiverEmail) {
+	if telegramidentity.IsPlaceholderEmail(receiverEmail) || mailpolicy.IsNonDeliverableEmail(receiverEmail) {
 		logger.Debugw("worker_order_status_email_skip_placeholder_receiver", "order_id", order.ID, "order_no", order.OrderNo)
 		return nil
 	}
@@ -303,7 +312,7 @@ func (c *Consumer) handleWalletRechargeRefundEmail(ctx context.Context, task *as
 		return err
 	}
 	receiver := strings.TrimSpace(user.Email)
-	if receiver == "" || telegramidentity.IsPlaceholderEmail(receiver) {
+	if receiver == "" || telegramidentity.IsPlaceholderEmail(receiver) || mailpolicy.IsNonDeliverableEmail(receiver) {
 		return nil
 	}
 	sender := c.resolveStatusEmailSender()
@@ -563,4 +572,42 @@ func buildOrderFulfillmentEmailPayload(order *orderdomain.Order) string {
 		parts = append(parts, fmt.Sprintf("[%s]\n%s", strings.TrimSpace(child.OrderNo), content))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// isMachineUpstreamAPIOrder 识别经 POST /api/v1/upstream/orders 创建的纯机器 API 对接单（含共享主仓划拨单），
+// 消费侧二次兜底拦截（覆盖后台退款、历史残留任务与 SQL outbox），确保仅靠 API 响应与 Webhook 交付而不向代理邮箱发信。
+func (c *Consumer) isMachineUpstreamAPIOrder(order *orderdomain.Order) bool {
+	if order == nil {
+		return false
+	}
+	for i := range order.Items {
+		if mailpolicy.SnapshotMarksUpstreamAPIOrder(order.Items[i].SKUSnapshotJSON) {
+			return true
+		}
+		if mailpolicy.SnapshotMarksAgentWorkspaceOrder(order.Items[i].SKUSnapshotJSON) {
+			return false
+		}
+	}
+	for i := range order.Children {
+		for j := range order.Children[i].Items {
+			if mailpolicy.SnapshotMarksUpstreamAPIOrder(order.Children[i].Items[j].SKUSnapshotJSON) {
+				return true
+			}
+			if mailpolicy.SnapshotMarksAgentWorkspaceOrder(order.Children[i].Items[j].SKUSnapshotJSON) {
+				return false
+			}
+		}
+	}
+	if c == nil || c.Container == nil || c.DownstreamOrderRefRepo == nil {
+		return false
+	}
+	rootID := order.ID
+	if order.ParentID != nil && *order.ParentID > 0 {
+		rootID = *order.ParentID
+	}
+	ref, err := c.DownstreamOrderRefRepo.GetByOrderID(rootID)
+	if err != nil || ref == nil {
+		return false
+	}
+	return !mailpolicy.IsAgentWorkspaceDownstreamRef(ref.DownstreamOrderNo, ref.CallbackURL)
 }

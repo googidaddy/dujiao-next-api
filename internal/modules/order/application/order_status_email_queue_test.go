@@ -49,6 +49,37 @@ func TestEnqueueOrderStatusEmailTaskIfEligibleSkipTelegramPlaceholder(t *testing
 	}
 }
 
+func TestEnqueueOrderStatusEmailTaskIfEligibleSkipInternalBridgeAndReservedDomains(t *testing.T) {
+	queueClient, err := queue.NewClient(nil)
+	if err != nil {
+		t.Fatalf("new queue client failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = queueClient.Close()
+	})
+
+	for _, addr := range []string{
+		"internal-sync-185101@system.local",
+		"probe@example.invalid",
+		"svc@cluster.internal",
+	} {
+		skipped, err := EnqueueStatusEmailTaskIfEligible(
+			orderStatusEmailOrderRepoStub{receiver: addr},
+			orderqueueadapter.New(queueClient),
+			nil,
+			config.EmailConfig{},
+			109,
+			"delivered",
+		)
+		if err != nil {
+			t.Fatalf("enqueue helper returned error for %s: %v", addr, err)
+		}
+		if !skipped {
+			t.Fatalf("expected task skipped for non-deliverable email %s", addr)
+		}
+	}
+}
+
 func TestEnqueueOrderStatusEmailTaskIfEligibleSkipEmptyReceiver(t *testing.T) {
 	queueClient, err := queue.NewClient(nil)
 	if err != nil {
