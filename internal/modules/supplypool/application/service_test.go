@@ -147,6 +147,8 @@ func setupSupplyPoolTestEnv(t *testing.T) (*Service, *gorm.DB, *fakeConnGateway,
 		&supplypooldomain.PoolSource{},
 		&supplypooldomain.PoolPlan{},
 		&supplypooldomain.PoolLeg{},
+		&supplypooldomain.OrderCostSnapshot{},
+		&supplypooldomain.ProductPayloadRule{},
 	); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}
@@ -493,5 +495,112 @@ func TestInternalWarehouseTransferWaterfallAndLowBalanceAlerts(t *testing.T) {
 	plan, err := svc.repo.GetPlanByLocalOrderID(ord.ID)
 	if err != nil || plan == nil || plan.Status != supplypooldomain.PlanStatusFulfilled {
 		t.Fatalf("expected internal warehouse plan fulfilled via Tier 2 waterfall, got %+v err=%v", plan, err)
+	}
+}
+
+func TestRetailPayloadFormatting_RetailVsAgentIsolation(t *testing.T) {
+	svc, db, gw, _ := setupSupplyPoolTestEnv(t)
+
+	prod := productdomain.Product{
+		Slug:            "apple-id-retail-fmt",
+		TitleJSON:       jsonmap.JSON{"zh-CN": "独享AppleID"},
+		PriceAmount:     money.FromDecimal(decimal.RequireFromString("13.90")),
+		FulfillmentType: constants.FulfillmentTypeAuto,
+		IsActive:        true,
+	}
+	db.Create(&prod)
+	sku := productdomain.ProductSKU{
+		ProductID:       prod.ID,
+		SKUCode:         "US",
+		SpecValuesJSON:  jsonmap.JSON{"zh-CN": "美国"},
+		PriceAmount:     money.FromDecimal(decimal.RequireFromString("13.90")),
+		CostPriceAmount: money.FromDecimal(decimal.RequireFromString("4.08")),
+		IsActive:        true,
+	}
+	db.Create(&sku)
+
+	gw.conns[1] = supplypoolcontract.ConnectionInfo{ID: 1, Name: "huidiao", Status: "active", ExchangeRate: decimal.NewFromInt(1)}
+	gw.adapters[1] = &fakeUpstreamAdapter{
+		pingBalance: "80.00",
+		products: map[uint]upstream.UpstreamProduct{
+			10: {ID: 10, Title: jsonmap.JSON{"zh-CN": "美区"}, FulfillmentType: "auto", IsActive: true, SKUs: []upstream.UpstreamSKU{{ID: 20, SKUCode: "S20", PriceAmount: "4.08", StockQuantity: 99, IsActive: true}}},
+		},
+	}
+	_, _ = svc.AddSource(context.Background(), AddSourceInput{LocalSKUID: sku.ID, ConnectionID: 1, UpstreamProductID: 10, UpstreamSKUID: 20, Tier: 1, Enabled: true})
+	_, _ = svc.SaveSKUPolicy(SaveSKUPolicyInput{LocalSKUID: sku.ID, Enabled: true, MinUnitProfit: decimal.NewFromInt(1), AgentStockRatio: decimal.NewFromInt(1)})
+
+	rulesJSON := `[{"segment_count":6,"first_anchor":"email","last_anchor":"date","template":"账号：$1\n密码：$2\n密保（朋友/工作/家人）：$3 / $4 / $5\n出生日期：$6"}]`
+	if _, err := svc.SaveProductPayloadRule(prod.ID, true, rulesJSON); err != nil {
+		t.Fatalf("SaveProductPayloadRule: %v", err)
+	}
+
+	deliverCase := func(orderNo string, snapshot jsonmap.JSON, rawUpstream string) string {
+		now := time.Now()
+		ord := orderdomain.Order{
+			OrderNo:     orderNo,
+			UserID:      101,
+			Status:      constants.OrderStatusPaid,
+			Currency:    "CNY",
+			TotalAmount: money.FromDecimal(decimal.RequireFromString("13.90")),
+			PaidAt:      &now,
+		}
+		db.Create(&ord)
+		db.Create(&orderdomain.OrderItem{
+			OrderID:            ord.ID,
+			ProductID:          prod.ID,
+			SKUID:              sku.ID,
+			TitleJSON:          prod.TitleJSON,
+			SKUSnapshotJSON:    snapshot,
+			Quantity:           1,
+			OriginalUnitPrice:  money.FromDecimal(decimal.RequireFromString("13.90")),
+			UnitPrice:          money.FromDecimal(decimal.RequireFromString("13.90")),
+			OriginalTotalPrice: money.FromDecimal(decimal.RequireFromString("13.90")),
+			TotalPrice:         money.FromDecimal(decimal.RequireFromString("13.90")),
+			FulfillmentType:    constants.FulfillmentTypeUpstream,
+		})
+		if _, err := svc.DispatchOrder(ord.ID); err != nil {
+			t.Fatalf("DispatchOrder(%s): %v", orderNo, err)
+		}
+		plan, pErr := svc.repo.GetPlanByLocalOrderID(ord.ID)
+		if pErr != nil || plan == nil || len(plan.Legs) != 1 {
+			t.Fatalf("load plan(%s): %+v err=%v", orderNo, plan, pErr)
+		}
+		leg := plan.Legs[0]
+		if err := svc.HandleUpstreamCallback(1, leg.DownstreamOrderNo, leg.UpstreamOrderID, "delivered", &supplypoolcontract.CallbackFulfillment{
+			Payload: rawUpstream,
+		}); err != nil {
+			t.Fatalf("HandleUpstreamCallback(%s): %v", orderNo, err)
+		}
+		var ful fulfillmentdomain.Fulfillment
+		if err := db.Where("order_id = ?", ord.ID).First(&ful).Error; err != nil {
+			t.Fatalf("load fulfillment(%s): %v", orderNo, err)
+		}
+		return ful.Payload
+	}
+
+	rawStandard := "Earthy@email.com----abcd1234----1dhkuj----s5o8yf----flfv6d----1992/8/2"
+	wantFormatted := "账号：Earthy@email.com\n密码：abcd1234\n密保（朋友/工作/家人）：1dhkuj / s5o8yf / flfv6d\n出生日期：1992/8/2"
+
+	// 1. 纯前台散客零售单 → 自动转为 4 行带标签格式
+	if got := deliverCase("DJ-RETAIL-1", jsonmap.JSON{}, rawStandard); got != wantFormatted {
+		t.Fatalf("retail order expected formatted payload:\n%s\ngot:\n%s", wantFormatted, got)
+	}
+
+	// 2. 纯前台散客遇到非标特殊格式 → 零报错 100% 原封不动透传
+	rawAbnormal := "Earthy@email.com----abcd1234----特殊备注无生日"
+	if got := deliverCase("DJ-RETAIL-ABNORMAL", jsonmap.JSON{}, rawAbnormal); got != rawAbnormal {
+		t.Fatalf("abnormal retail payload expected lossless pass-through %q, got %q", rawAbnormal, got)
+	}
+
+	// 3. 机器 API 单 / 内部共享仓桥接单 / /agent 工作台单 → 一律保留单行原串不变
+	for idx, snap := range []jsonmap.JSON{
+		{"upstream_api_order": true},
+		{"agent_workspace_order": true},
+		{"agent_price_source": "internal_warehouse"},
+	} {
+		orderNo := fmt.Sprintf("DJ-NONRETAIL-%d", idx+1)
+		if got := deliverCase(orderNo, snap, rawStandard); got != rawStandard {
+			t.Fatalf("non-retail order %s must keep raw 1-line payload, got:\n%s", orderNo, got)
+		}
 	}
 }

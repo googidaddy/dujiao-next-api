@@ -37,6 +37,8 @@ const localeOverlay: Record<string, unknown> = {
       "syncAll": "Sync All Pools",
       "batchPolicy": "Batch Formula ({count})",
       "apiExposureLabel": "Expose to Agent API",
+      "payloadRuleBtn": "Retail Card Format",
+      "payloadRuleActive": "ON",
       "goAgentPricing": "Agent Whitelist & Pricing →"
     },
     "combobox": {
@@ -193,7 +195,16 @@ const localeOverlay: Record<string, unknown> = {
       "retried": "Shortage reallocation and procurement triggered",
       "manualFilled": "Manual fill completed and order delivered",
       "partialDelivered": "Partial delivery and proportional refund completed",
-      "exposureUpdated": "Product API exposure updated"
+      "exposureUpdated": "Product API exposure updated",
+      "payloadRuleSaved": "Retail card formatting template saved"
+    },
+    "payloadRuleModal": {
+      "title": "Configure Retail Card Formatting Rules",
+      "desc": "Applies strictly to storefront retail orders (supports ----, ---, |, or space/tab delimiters; non-matching lines pass through untouched). API and /agent orders always retain raw single-line payloads.",
+      "enabled": "Enable automatic retail card formatting for this product",
+      "presetAppleId": "Insert 6/4-Segment Account + Security + DOB Preset",
+      "rulesJsonLabel": "Declarative Branch Rules (JSON)",
+      "save": "Save Rules"
     }
   },
   "agentPricing": {

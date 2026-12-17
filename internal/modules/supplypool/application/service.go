@@ -85,8 +85,9 @@ type ProductPoolSKUItem struct {
 }
 
 type ProductPoolOverview struct {
-	Product supplypoolcontract.LocalProductView `json:"product"`
-	Items   []ProductPoolSKUItem                `json:"items"`
+	Product     supplypoolcontract.LocalProductView    `json:"product"`
+	Items       []ProductPoolSKUItem                   `json:"items"`
+	PayloadRule *supplypooldomain.ProductPayloadRule   `json:"payload_rule,omitempty"`
 }
 
 type SaveSKUPolicyInput struct {
@@ -186,10 +187,40 @@ func (s *Service) GetProductPoolOverview(productID uint) (*ProductPoolOverview, 
 		items = append(items, item)
 	}
 
+	payloadRule, _ := s.repo.GetProductPayloadRule(productID)
+
 	return &ProductPoolOverview{
-		Product: *prod,
-		Items:   items,
+		Product:     *prod,
+		Items:       items,
+		PayloadRule: payloadRule,
 	}, nil
+}
+
+// SaveProductPayloadRule 保存商品级前台零售卡密展示规范化模板规则。
+func (s *Service) SaveProductPayloadRule(productID uint, enabled bool, rulesJSON string) (*supplypooldomain.ProductPayloadRule, error) {
+	if s == nil || s.catalog == nil || s.repo == nil || productID == 0 {
+		return nil, supplypoolcontract.ErrInvalidInput
+	}
+	prod, err := s.catalog.GetProductWithSKUs(productID)
+	if err != nil {
+		return nil, err
+	}
+	if prod == nil {
+		return nil, supplypoolcontract.ErrPoolSKUNotFound
+	}
+	_, normalizedJSON, valErr := supplypooldomain.ValidateAndNormalizePayloadBranches(rulesJSON, enabled)
+	if valErr != nil {
+		return nil, fmt.Errorf("%w: %v", supplypoolcontract.ErrInvalidInput, valErr)
+	}
+	rule := &supplypooldomain.ProductPayloadRule{
+		ProductID: productID,
+		Enabled:   enabled,
+		RulesJSON: normalizedJSON,
+	}
+	if err := s.repo.UpsertProductPayloadRule(rule); err != nil {
+		return nil, err
+	}
+	return rule, nil
 }
 
 // SaveSKUPolicy 保存单个本地 SKU 的供货池策略与加价公式，并按需重算挂牌售价。

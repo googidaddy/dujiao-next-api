@@ -168,6 +168,41 @@ func (s *Store) ListCardBatchCosts(batchIDs []uint) (map[uint]supplypooldomain.C
 	return out, nil
 }
 
+func (s *Store) GetProductPayloadRule(productID uint) (*supplypooldomain.ProductPayloadRule, error) {
+	if productID == 0 || !s.db.Migrator().HasTable(&supplypooldomain.ProductPayloadRule{}) {
+		return nil, nil
+	}
+	var row supplypooldomain.ProductPayloadRule
+	err := s.db.Where("product_id = ?", productID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &row, err
+}
+
+func (s *Store) UpsertProductPayloadRule(rule *supplypooldomain.ProductPayloadRule) error {
+	if rule == nil || rule.ProductID == 0 {
+		return supplypoolcontract.ErrInvalidInput
+	}
+	now := time.Now()
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var existing supplypooldomain.ProductPayloadRule
+		err := tx.Where("product_id = ?", rule.ProductID).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			rule.CreatedAt = now
+			rule.UpdatedAt = now
+			return tx.Create(rule).Error
+		}
+		if err != nil {
+			return err
+		}
+		rule.ID = existing.ID
+		rule.CreatedAt = existing.CreatedAt
+		rule.UpdatedAt = now
+		return tx.Model(&existing).Select("enabled", "rules_json", "updated_at").Updates(rule).Error
+	})
+}
+
 func (s *Store) UpsertOrderCostSnapshot(snap *supplypooldomain.OrderCostSnapshot) error {
 	if snap == nil || snap.OrderID == 0 {
 		return supplypoolcontract.ErrInvalidInput

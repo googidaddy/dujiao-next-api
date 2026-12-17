@@ -9,6 +9,7 @@ func applyMaimenRolePolicies(seeds []RoleSeed) []RoleSeed {
 			{Object: "/admin/supply-pool/batch-costs/:batch_id", Action: "PUT"},
 			{Object: "/admin/supply-pool/orders/:order_id/cost-override", Action: "GET"},
 			{Object: "/admin/supply-pool/orders/:order_id/cost-override", Action: "PUT"},
+			{Object: "/admin/supply-pool/products/:product_id/payload-rule", Action: "PUT"},
 		},
 		"support": {
 			{Object: "/admin/supply-pool/order-trace/:order_id", Action: "GET"},
@@ -21,6 +22,7 @@ func applyMaimenRolePolicies(seeds []RoleSeed) []RoleSeed {
 			{Object: "/admin/api-credentials/:id/agent-tier", Action: "PUT"},
 			{Object: "/admin/api-credentials/:id/ip-whitelist", Action: "PUT"},
 			{Object: "/admin/supply-pool/products/:product_id", Action: "GET"},
+			{Object: "/admin/supply-pool/products/:product_id/payload-rule", Action: "PUT"},
 			{Object: "/admin/supply-pool/product-badges", Action: "GET"},
 			{Object: "/admin/supply-pool/skus/:sku_id", Action: "PUT"},
 			{Object: "/admin/supply-pool/skus/batch-policy", Action: "POST"},

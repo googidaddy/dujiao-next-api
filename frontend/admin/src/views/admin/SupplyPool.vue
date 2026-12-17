@@ -513,6 +513,76 @@ const submitPartialDeliver = async () => {
   }
 }
 
+const showPayloadRuleModal = ref(false)
+const savingPayloadRule = ref(false)
+const payloadRuleForm = reactive({
+  enabled: false,
+  rules_json: '[]',
+})
+
+const APPLE_ID_PRESET_RULES = JSON.stringify(
+  [
+    {
+      segment_count: 6,
+      first_anchor: 'email',
+      last_anchor: 'date',
+      template: '账号：$1\n密码：$2\n密保（朋友/工作/家人）：$3 / $4 / $5\n出生日期：$6',
+    },
+    {
+      segment_count: 4,
+      first_anchor: 'email',
+      last_anchor: 'date',
+      forbid_url_in: [3],
+      template: '账号：$1\n密码：$2\n密保（朋友/工作/家人）：$3\n出生日期：$4',
+    },
+  ],
+  null,
+  2,
+)
+
+const openPayloadRuleModal = () => {
+  const cur = overview.value?.payload_rule
+  payloadRuleForm.enabled = Boolean(cur?.enabled)
+  if (cur?.rules_json && cur.rules_json.trim() !== '' && cur.rules_json.trim() !== '[]') {
+    try {
+      payloadRuleForm.rules_json = JSON.stringify(JSON.parse(cur.rules_json), null, 2)
+    } catch {
+      payloadRuleForm.rules_json = cur.rules_json
+    }
+  } else {
+    payloadRuleForm.rules_json = APPLE_ID_PRESET_RULES
+  }
+  showPayloadRuleModal.value = true
+}
+
+const applyAppleIdPreset = () => {
+  payloadRuleForm.enabled = true
+  payloadRuleForm.rules_json = APPLE_ID_PRESET_RULES
+}
+
+const submitPayloadRule = async () => {
+  if (!overview.value?.product?.id) return
+  savingPayloadRule.value = true
+  try {
+    const res = await adminAPI.saveSupplyPoolPayloadRule(overview.value.product.id, {
+      enabled: payloadRuleForm.enabled,
+      rules_json: payloadRuleForm.rules_json,
+    })
+    overview.value.payload_rule = res.data?.data || {
+      id: overview.value.payload_rule?.id || 0,
+      product_id: overview.value.product.id,
+      enabled: payloadRuleForm.enabled,
+      rules_json: payloadRuleForm.rules_json,
+    }
+    notifySuccess(t('supplyPool.messages.payloadRuleSaved'))
+    showPayloadRuleModal.value = false
+  } catch (err) {
+    reportError(err)
+  } finally {
+    savingPayloadRule.value = false
+  }
+}
+
 const onTabChange = (val: string | number) => {
   activeTab.value = val === 'plans' ? 'plans' : 'config'
   if (activeTab.value === 'plans') {
@@ -572,6 +642,17 @@ onMounted(() => {
                   @update:model-value="(v) => handleToggleProductExposure(v === true)"
                 />
               </div>
+              <Button
+                v-if="overview?.product"
+                variant="outline"
+                size="sm"
+                @click="openPayloadRuleModal"
+              >
+                {{ t('supplyPool.productSelect.payloadRuleBtn') }}
+                <Badge v-if="overview?.payload_rule?.enabled" variant="default" class="ml-1.5 px-1.5 py-0 text-[10px]">
+                  {{ t('supplyPool.productSelect.payloadRuleActive') }}
+                </Badge>
+              </Button>
               <Button variant="outline" size="sm" @click="goToAgentPricing">
                 {{ t('supplyPool.productSelect.goAgentPricing') }}
               </Button>
@@ -1208,6 +1289,48 @@ onMounted(() => {
             </Button>
             <Button :disabled="submittingShortageOp" @click="submitPartialDeliver">
               {{ t('supplyPool.plans.partialModal.submit') }}
+            </Button>
+          </div>
+        </div>
+      </DialogScrollContent>
+    </Dialog>
+
+    <!-- ==================== 商品级前台零售卡密展示模板弹窗 ==================== -->
+    <Dialog v-model:open="showPayloadRuleModal">
+      <DialogScrollContent class="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{{ t('supplyPool.payloadRuleModal.title') }}</DialogTitle>
+        </DialogHeader>
+        <div class="space-y-4 py-2">
+          <p class="text-xs text-muted-foreground leading-relaxed">
+            {{ t('supplyPool.payloadRuleModal.desc') }}
+          </p>
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 p-3">
+            <Label class="cursor-pointer">{{ t('supplyPool.payloadRuleModal.enabled') }}</Label>
+            <Switch
+              :model-value="payloadRuleForm.enabled"
+              @update:model-value="(v) => (payloadRuleForm.enabled = v === true)"
+            />
+          </div>
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <Label>{{ t('supplyPool.payloadRuleModal.rulesJsonLabel') }}</Label>
+              <Button variant="outline" size="sm" type="button" @click="applyAppleIdPreset">
+                {{ t('supplyPool.payloadRuleModal.presetAppleId') }}
+              </Button>
+            </div>
+            <Textarea
+              v-model="payloadRuleForm.rules_json"
+              rows="11"
+              class="font-mono text-xs"
+            />
+          </div>
+          <div class="flex justify-end gap-2">
+            <Button variant="outline" @click="showPayloadRuleModal = false">
+              {{ t('supplyPool.policyModal.cancel') }}
+            </Button>
+            <Button :disabled="savingPayloadRule" @click="submitPayloadRule">
+              {{ t('supplyPool.payloadRuleModal.save') }}
             </Button>
           </div>
         </div>

@@ -82,9 +82,19 @@ export interface SupplyPoolSKUItem {
   unlimited_stock: boolean
 }
 
+export interface SupplyPoolPayloadRule {
+  id: number
+  product_id: number
+  enabled: boolean
+  rules_json: string
+  created_at?: string
+  updated_at?: string
+}
+
 export interface SupplyPoolOverview {
   product: SupplyPoolLocalProductView
   items: SupplyPoolSKUItem[]
+  payload_rule?: SupplyPoolPayloadRule | null
 }
 
 export interface SupplyPoolCandidate {
@@ -428,6 +438,8 @@ export function createMaimenAdminAPI(api: typeof ApiClient) {
   return {
     // 智能供货池、代理定价、MTO 发货与批次/单笔成本快照
     getSupplyPoolProduct: (productId: number) => api.get(`/admin/supply-pool/products/${productId}`),
+    saveSupplyPoolPayloadRule: (productId: number, data: { enabled: boolean; rules_json: string }) =>
+      api.put(`/admin/supply-pool/products/${productId}/payload-rule`, data),
     saveSupplyPoolSKUPolicy: (skuId: number, data: SaveSupplyPoolSKUPolicyPayload) =>
       api.put(`/admin/supply-pool/skus/${skuId}`, data),
     batchSaveSupplyPoolPolicy: (data: BatchSaveSupplyPoolPolicyPayload) =>

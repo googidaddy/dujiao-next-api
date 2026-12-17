@@ -19,6 +19,7 @@ import (
 
 type SupplyPoolUseCase interface {
 	GetProductPoolOverview(productID uint) (*supplypoolapp.ProductPoolOverview, error)
+	SaveProductPayloadRule(productID uint, enabled bool, rulesJSON string) (*supplypooldomain.ProductPayloadRule, error)
 	SaveSKUPolicy(input supplypoolapp.SaveSKUPolicyInput) (*supplypooldomain.PoolSKU, error)
 	BatchSaveSKUPolicy(input supplypoolapp.BatchSaveSKUPolicyInput) (int, error)
 	AddSource(ctx context.Context, input supplypoolapp.AddSourceInput) (*supplypooldomain.PoolSource, error)
@@ -872,4 +873,36 @@ func (h *AdminHandler) SaveOrderCostOverride(c *gin.Context) {
 		return
 	}
 	response.Success(c, view)
+}
+
+type saveProductPayloadRuleRequest struct {
+	Enabled   bool   `json:"enabled"`
+	RulesJSON string `json:"rules_json"`
+}
+
+func (h *AdminHandler) SaveProductPayloadRule(c *gin.Context) {
+	productID, err := ginutil.ParseParamUint(c, "product_id")
+	if err != nil || productID == 0 {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		return
+	}
+	var req saveProductPayloadRuleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	saved, err := h.service.SaveProductPayloadRule(productID, req.Enabled, req.RulesJSON)
+	if err != nil {
+		if errors.Is(err, supplypoolcontract.ErrPoolSKUNotFound) {
+			ginutil.RespondError(c, response.CodeNotFound, "error.product_not_found", nil)
+			return
+		}
+		if errors.Is(err, supplypoolcontract.ErrInvalidInput) {
+			ginutil.RespondErrorWithMsg(c, response.CodeBadRequest, err.Error(), err)
+			return
+		}
+		ginutil.RespondError(c, response.CodeInternal, "error.internal_error", err)
+		return
+	}
+	response.Success(c, saved)
 }

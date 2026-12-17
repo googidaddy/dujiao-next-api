@@ -8,6 +8,7 @@ func RegisterAdminRoutes(admin gin.IRoutes, handler *AdminHandler) {
 		panic("supplypool admin routes: required dependency is nil")
 	}
 	admin.GET("/supply-pool/products/:product_id", handler.GetProductPool)
+	admin.PUT("/supply-pool/products/:product_id/payload-rule", handler.SaveProductPayloadRule)
 	admin.PUT("/supply-pool/skus/:sku_id", handler.SaveSKUPolicy)
 	admin.POST("/supply-pool/skus/batch-policy", handler.BatchSaveSKUPolicy)
 	admin.POST("/supply-pool/skus/:sku_id/sources", handler.AddSource)

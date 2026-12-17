@@ -505,11 +505,12 @@ func (b *Bridge) DeliverMergedOrder(orderID uint, mergedPayload string, now time
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			deliveredAt := now
+			finalPayload := formatRetailOrderPayloadInTx(tx, orderID, rootID, mergedPayload)
 			rec := fulfillmentdomain.Fulfillment{
 				OrderID:     orderID,
 				Type:        constants.FulfillmentTypeUpstream,
 				Status:      constants.FulfillmentStatusDelivered,
-				Payload:     mergedPayload,
+				Payload:     finalPayload,
 				DeliveredAt: &deliveredAt,
 				CreatedAt:   now,
 				UpdatedAt:   now,
@@ -743,4 +744,67 @@ func lockFixedPaymentDeliveryInTx(tx *gorm.DB, rootID uint) (bool, error) {
 		return true, invalid
 	}
 	return true, nil
+}
+
+// formatRetailOrderPayloadInTx 仅对纯前台散客零售单按商品级外挂规则转换卡密格式；
+// 机器 API 单、共享主仓内部划拨单与 /agent 工作台批发单一律原样返回单行载荷，确保下游系统解析不受影响。
+func formatRetailOrderPayloadInTx(tx *gorm.DB, leafOrderID, rootOrderID uint, rawPayload string) string {
+	if tx == nil || leafOrderID == 0 || strings.TrimSpace(rawPayload) == "" {
+		return rawPayload
+	}
+	if !tx.Migrator().HasTable(&supplypooldomain.ProductPayloadRule{}) {
+		return rawPayload
+	}
+
+	var items []orderdomain.OrderItem
+	if err := tx.Model(&orderdomain.OrderItem{}).
+		Select("order_id", "product_id", "sku_snapshot_json").
+		Where("deleted_at IS NULL AND order_id IN ?", []uint{leafOrderID, rootOrderID}).
+		Find(&items).Error; err != nil || len(items) == 0 {
+		return rawPayload
+	}
+
+	var productID uint
+	for i := range items {
+		if items[i].OrderID == leafOrderID && items[i].ProductID > 0 {
+			productID = items[i].ProductID
+		}
+		if mailpolicy.SnapshotMarksUpstreamAPIOrder(items[i].SKUSnapshotJSON) ||
+			mailpolicy.SnapshotMarksAgentWorkspaceOrder(items[i].SKUSnapshotJSON) {
+			return rawPayload
+		}
+		if items[i].SKUSnapshotJSON != nil {
+			if src, ok := items[i].SKUSnapshotJSON["agent_price_source"].(string); ok && strings.TrimSpace(src) != "" {
+				return rawPayload
+			}
+		}
+	}
+	if productID == 0 && len(items) > 0 {
+		productID = items[0].ProductID
+	}
+	if productID == 0 {
+		return rawPayload
+	}
+
+	if tx.Migrator().HasTable("downstream_order_refs") {
+		var refCount int64
+		if err := tx.Table("downstream_order_refs").Where("order_id = ?", rootOrderID).Count(&refCount).Error; err == nil && refCount > 0 {
+			return rawPayload
+		}
+	}
+
+	if tx.Migrator().HasTable(&supplypooldomain.OrderCostSnapshot{}) {
+		var nonRetailCount int64
+		if err := tx.Model(&supplypooldomain.OrderCostSnapshot{}).
+			Where("(order_id = ? OR parent_order_id = ?) AND order_source <> ?", leafOrderID, rootOrderID, supplypooldomain.OrderSourceRetail).
+			Count(&nonRetailCount).Error; err == nil && nonRetailCount > 0 {
+			return rawPayload
+		}
+	}
+
+	var rule supplypooldomain.ProductPayloadRule
+	if err := tx.Where("product_id = ? AND enabled = ?", productID, true).First(&rule).Error; err != nil {
+		return rawPayload
+	}
+	return supplypooldomain.FormatRetailPayload(rawPayload, &rule)
 }

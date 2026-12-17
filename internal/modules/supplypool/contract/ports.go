@@ -103,6 +103,9 @@ type Repository interface {
 	UpsertOrderCostSnapshot(snap *supplypooldomain.OrderCostSnapshot) error
 	GetOrderCostSnapshot(orderID uint) (*supplypooldomain.OrderCostSnapshot, error)
 	ListOrderCostSnapshots(orderIDs []uint) (map[uint]supplypooldomain.OrderCostSnapshot, error)
+
+	GetProductPayloadRule(productID uint) (*supplypooldomain.ProductPayloadRule, error)
+	UpsertProductPayloadRule(rule *supplypooldomain.ProductPayloadRule) error
 }
 
 // ConnectionInfo 上游连接轻量信息。

@@ -110,6 +110,7 @@ func AutoMigrate() error {
 		&supplypooldomain.AgentSKUPolicy{},
 		&supplypooldomain.CardBatchCost{},
 		&supplypooldomain.OrderCostSnapshot{},
+		&supplypooldomain.ProductPayloadRule{},
 		&procurementdomain.Order{},
 		&downstreamcallbackdomain.OrderRef{},
 		&reconciliationdomain.Job{},

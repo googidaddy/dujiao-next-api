@@ -37,6 +37,8 @@ const localeOverlay: Record<string, unknown> = {
       "syncAll": "全量同步供货池",
       "batchPolicy": "批量应用公式 ({count})",
       "apiExposureLabel": "允许 API 代理接入",
+      "payloadRuleBtn": "零售卡密格式",
+      "payloadRuleActive": "已启用",
       "goAgentPricing": "代理开放与阶梯定价 →"
     },
     "combobox": {
@@ -193,7 +195,16 @@ const localeOverlay: Record<string, unknown> = {
       "retried": "已触发缺口重算与补采派发",
       "manualFilled": "手动补卡已完成并合并发货",
       "partialDelivered": "已完成部分发货并退还缺口差价",
-      "exposureUpdated": "商品 API 暴露开关已更新"
+      "exposureUpdated": "商品 API 暴露开关已更新",
+      "payloadRuleSaved": "前台零售卡密展示模板已保存"
+    },
+    "payloadRuleModal": {
+      "title": "配置前台零售单卡密规范化模板",
+      "desc": "仅对前台散客零售单生效（自动兼容 ----、---、| 或空格/Tab 分隔；不满足锚点的异常格式 100% 原样透传）；API 对接单与 /agent 批发单自动跳过并保持原始单行。",
+      "enabled": "启用此商品的零售卡密自动格式化",
+      "presetAppleId": "填入 6段/4段 账号+密保+生日模板",
+      "rulesJsonLabel": "声明式分支规则 (JSON)",
+      "save": "保存模板"
     }
   },
   "agentPricing": {
