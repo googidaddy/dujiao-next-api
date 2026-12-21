@@ -53,8 +53,8 @@ type productServiceAdapter struct {
 	supplyPool supplypoolcontract.StockOverlayProvider
 }
 
-func (a productServiceAdapter) ListForUpstreamSync(updatedAfter *time.Time, includeInactive bool, page, pageSize int) ([]productdomain.Product, int64, error) {
-	return a.products.ListForUpstreamSync(updatedAfter, includeInactive, page, pageSize)
+func (a productServiceAdapter) ListForUpstreamSync(updatedAfter *time.Time, includeInactive bool, page, pageSize int, categoryID uint) ([]productdomain.Product, int64, error) {
+	return a.products.ListForUpstreamSync(updatedAfter, includeInactive, page, pageSize, categoryID)
 }
 
 func (a productServiceAdapter) ListInternalAutoWarehouse(includeInactive bool, page, pageSize int) ([]productdomain.Product, int64, error) {
