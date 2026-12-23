@@ -11,6 +11,9 @@
     "subtitle": "Learn about 麦门商店",
     "introduction": "麦门商店 provides digital products and order services. See each product page for descriptions, delivery methods, and after-sales terms."
   },
+  "quickBuy": {
+    "readBeforeBuyingDetail": "Read Before Buying: Details"
+  },
   "personalCenter": {
     "apiPanel": {
       "apply": "Activate API Now",

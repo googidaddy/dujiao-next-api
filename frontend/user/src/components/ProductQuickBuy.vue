@@ -106,55 +106,58 @@
                 </div>
 
                 <!-- Price -->
-                <div class="mt-auto pt-1">
-                  <template v-if="selectedSku && hasSelectedSkuWholesalePrice">
-                    <span
-                      class="text-lg md:text-xl font-bold"
-                      :class="selectedSkuWholesaleFinalIsMember ? 'text-amber-600 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-400'"
-                    >
-                      {{ formatPrice(selectedSkuWholesaleFinalPrice!, siteCurrency) }}
-                    </span>
-                    <span class="ml-1.5 text-xs text-muted-foreground line-through">
-                      {{ formatPrice(selectedSku.price_amount, siteCurrency) }}
-                    </span>
-                  </template>
-                  <template v-else-if="selectedSku && hasSkuPromotionPrice(selectedSku)">
-                    <span
-                      class="text-lg md:text-xl font-bold"
-                      :class="selectedSkuPromotionFinalIsMember ? 'text-amber-600 dark:text-amber-300' : 'text-rose-600 dark:text-rose-400'"
-                    >
-                      {{ formatPrice(selectedSkuPromotionFinalPrice!, siteCurrency) }}
-                    </span>
-                    <span class="ml-1.5 text-xs text-muted-foreground line-through">
-                      {{ formatPrice(selectedSku.price_amount, siteCurrency) }}
-                    </span>
-                  </template>
-                  <template v-else-if="selectedSku && hasMemberPrice">
-                    <span class="text-lg md:text-xl font-bold text-amber-600 dark:text-amber-300">
-                      {{ formatPrice(selectedSkuMemberPrice!, siteCurrency) }}
-                    </span>
-                    <span class="ml-1.5 text-xs text-muted-foreground line-through">
-                      {{ formatPrice(selectedSku.price_amount, siteCurrency) }}
-                    </span>
-                  </template>
-                  <template v-else-if="selectedSku">
-                    <span class="text-lg md:text-xl font-bold text-primary">
-                      {{ formatPrice(selectedSku.price_amount, siteCurrency) }}
-                    </span>
-                  </template>
-                  <template v-else-if="hasPromotionPrice(product)">
-                    <span class="text-lg md:text-xl font-bold text-rose-600 dark:text-rose-400">
-                      {{ formatPrice(getPromotionPriceAmount(product), siteCurrency) }}
-                    </span>
-                    <span class="ml-1.5 text-xs text-muted-foreground line-through">
-                      {{ formatPrice(product.price_amount, siteCurrency) }}
-                    </span>
-                  </template>
-                  <template v-else>
-                    <span class="text-lg md:text-xl font-bold text-primary">
-                      {{ formatPrice(product.price_amount, siteCurrency) }}
-                    </span>
-                  </template>
+                <div class="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-1.5">
+                  <div class="inline-flex items-baseline whitespace-nowrap">
+                    <template v-if="selectedSku && hasSelectedSkuWholesalePrice">
+                      <span
+                        class="text-lg md:text-xl font-bold"
+                        :class="selectedSkuWholesaleFinalIsMember ? 'text-amber-600 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-400'"
+                      >
+                        {{ formatPrice(selectedSkuWholesaleFinalPrice!, siteCurrency) }}
+                      </span>
+                      <span class="ml-1.5 text-xs text-muted-foreground line-through">
+                        {{ formatPrice(selectedSku.price_amount, siteCurrency) }}
+                      </span>
+                    </template>
+                    <template v-else-if="selectedSku && hasSkuPromotionPrice(selectedSku)">
+                      <span
+                        class="text-lg md:text-xl font-bold"
+                        :class="selectedSkuPromotionFinalIsMember ? 'text-amber-600 dark:text-amber-300' : 'text-rose-600 dark:text-rose-400'"
+                      >
+                        {{ formatPrice(selectedSkuPromotionFinalPrice!, siteCurrency) }}
+                      </span>
+                      <span class="ml-1.5 text-xs text-muted-foreground line-through">
+                        {{ formatPrice(selectedSku.price_amount, siteCurrency) }}
+                      </span>
+                    </template>
+                    <template v-else-if="selectedSku && hasMemberPrice">
+                      <span class="text-lg md:text-xl font-bold text-amber-600 dark:text-amber-300">
+                        {{ formatPrice(selectedSkuMemberPrice!, siteCurrency) }}
+                      </span>
+                      <span class="ml-1.5 text-xs text-muted-foreground line-through">
+                        {{ formatPrice(selectedSku.price_amount, siteCurrency) }}
+                      </span>
+                    </template>
+                    <template v-else-if="selectedSku">
+                      <span class="text-lg md:text-xl font-bold text-primary">
+                        {{ formatPrice(selectedSku.price_amount, siteCurrency) }}
+                      </span>
+                    </template>
+                    <template v-else-if="hasPromotionPrice(product)">
+                      <span class="text-lg md:text-xl font-bold text-rose-600 dark:text-rose-400">
+                        {{ formatPrice(getPromotionPriceAmount(product), siteCurrency) }}
+                      </span>
+                      <span class="ml-1.5 text-xs text-muted-foreground line-through">
+                        {{ formatPrice(product.price_amount, siteCurrency) }}
+                      </span>
+                    </template>
+                    <template v-else>
+                      <span class="text-lg md:text-xl font-bold text-primary">
+                        {{ formatPrice(product.price_amount, siteCurrency) }}
+                      </span>
+                    </template>
+                  </div>
+                  <QuickBuyDetailButton @click="goToDetail" />
                 </div>
               </div>
 
@@ -344,6 +347,7 @@ import { toast } from '../composables/useToast'
 import { X, Image as ImageIcon, Tag, Minus, Plus, ShoppingCart } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import QuickBuyDetailButton from '../extensions/maimen/components/QuickBuyDetailButton.vue'
 
 const props = defineProps<{
   product: any

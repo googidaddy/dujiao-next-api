@@ -11,6 +11,9 @@
     "subtitle": "了解麦门商店",
     "introduction": "麦门商店提供数字商品与订单服务。商品说明、交付方式和售后规则以商品页面为准。"
   },
+  "quickBuy": {
+    "readBeforeBuyingDetail": "购前必读：查看商品详情"
+  },
   "personalCenter": {
     "apiPanel": {
       "apply": "立即自助开通",
