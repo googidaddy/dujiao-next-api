@@ -7,6 +7,12 @@ import { useTelegramMiniAppStore } from '../stores/telegramMiniApp'
 import { copyText } from '../utils/clipboard'
 import { isFixedPayment as isFixedPaymentResult } from '../utils/fixedCashier'
 import { isCustomerSurchargePayment, resolvePaymentLinkNavigationTarget, resolvePaymentPresentationMode, shouldAutoOpenPaymentLink } from '../utils/paymentResumePolicy'
+import {
+  ensureMaimenPayGuide,
+  resolveMaimenInteractionMode,
+  resolveMaimenPayLink,
+  resolveMaimenQRCode,
+} from '../extensions/maimen/payGuide'
 import type { BadgeTone } from '../utils/status'
 
 /**
@@ -40,13 +46,22 @@ export function useRechargeOrderDetail() {
     return Number.isFinite(id) && id > 0 ? id : 0
   })
 
-  const payLink = computed(() => isFixedPayment.value ? '' : String(payment.value?.pay_url || '').trim())
-  const interactionMode = computed(() => String(payment.value?.interaction_mode || '').trim().toLowerCase())
+  const payLink = computed(() => isFixedPayment.value ? '' : resolveMaimenPayLink(payment.value))
+  const interactionMode = computed(() => resolveMaimenInteractionMode(payment.value))
   const paymentPresentationMode = computed(() => resolvePaymentPresentationMode(interactionMode.value))
   const isTelegramMiniApp = computed(() => telegramMiniAppStore.isMiniApp && telegramMiniAppStore.isReady)
   const showTelegramPayHint = computed(() => isTelegramMiniApp.value && Boolean(payLink.value))
 
-  const qrCodeContent = computed(() => isFixedPayment.value ? '' : String(payment.value?.qr_code || '').trim())
+  const qrCodeContent = computed(() => isFixedPayment.value ? '' : resolveMaimenQRCode(payment.value))
+
+  watch(
+    () => payment.value,
+    (current) => {
+      if (!current) return
+      void ensureMaimenPayGuide(current, { orderNo: rechargeNo.value })
+    },
+    { immediate: true }
+  )
   const qrFallbackContent = computed(() => {
     if (paymentPresentationMode.value === 'redirect') return ''
     if (qrCodeContent.value) return ''

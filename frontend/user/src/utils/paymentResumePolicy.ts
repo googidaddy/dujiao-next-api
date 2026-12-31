@@ -1,3 +1,5 @@
+import { isMaimenAlipayRedirectPayment } from '../extensions/maimen/payGuidePolicy.ts'
+
 export type PaymentResetReason = 'generic' | 'route_change' | 'change_payment_method'
 
 export interface PaymentResetPolicy {
@@ -93,8 +95,9 @@ export const getCachedPaymentRestorePolicy = (): CachedPaymentRestorePolicy => (
   autoOpenPayLink: false,
 })
 
-export const shouldAutoOpenPaymentLink = (payment?: { interaction_mode?: unknown; pay_url?: unknown; fee_policy?: unknown } | null) => {
+export const shouldAutoOpenPaymentLink = (payment?: { interaction_mode?: unknown; pay_url?: unknown; fee_policy?: unknown; provider_type?: unknown; channel_type?: unknown; payment_id?: unknown; id?: unknown } | null) => {
   if (!payment || isCustomerSurchargePayment(payment)) return false
+  if (isMaimenAlipayRedirectPayment(payment)) return false
   const payURL = String(payment.pay_url || '').trim()
   return isRedirectPaymentInteractionMode(payment.interaction_mode) && payURL !== ''
 }

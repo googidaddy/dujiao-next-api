@@ -17,13 +17,15 @@ func MountAdminRoutes(authorized gin.IRoutes, c *container.Container) {
 	supplypooltransport.RegisterAdminRoutes(authorized, supplypooltransport.NewAdminHandler(c.SupplyPoolService))
 }
 
-// MountStorefrontUserRoutes 挂载 Maimen 扩展用户端路由（隐身代理工作台 /user/agent/*）。
+// MountStorefrontUserRoutes 挂载 Maimen 扩展用户端路由（隐身代理工作台 /user/agent/*、支付宝中转页链接）。
 func MountStorefrontUserRoutes(
 	user gin.IRoutes,
+	guest gin.IRoutes,
 	c *container.Container,
 	redisClient *redis.Client,
 	giftCardRedeemRule middleware.RateLimitRule,
 ) {
+	RegisterPayGuideRoutes(user, guest, c)
 	agentWritePrefix := strings.TrimSuffix(giftCardRedeemRule.Prefix, "gift_card_redeem") + "agent_write"
 	agentWriteRule := middleware.RateLimitRule{
 		Prefix:        agentWritePrefix,

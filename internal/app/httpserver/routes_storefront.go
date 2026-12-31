@@ -177,7 +177,7 @@ func registerStorefrontRoutes(
 
 		// API 对接权限与 Maimen 扩展路由（单行挂载点）
 		apicredentialtransport.RegisterUserRoutes(user, userApiCredentialHandler)
-		maimenext.MountStorefrontUserRoutes(user, c, redisClient, giftCardRedeemRule)
+		maimenext.MountStorefrontUserRoutes(user, guestRead, c, redisClient, giftCardRedeemRule)
 	}
 }
 
