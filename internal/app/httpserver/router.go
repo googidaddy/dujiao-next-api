@@ -285,9 +285,6 @@ func SetupRouter(cfg *config.Config, c *container.Container) *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 
-	// 支付宝跳转前的中转提示页（根路径，手机扫码后打开）
-	maimenext.MountPayGuidePageRoutes(r, c)
-
 	// 嵌入式前端资源（仅在 -tags fullstack 构建时生效）
 	if web.Enabled() {
 		// cmd/server 已在数据库初始化之前校验过一次；这里保留是为了兜住其它调用方

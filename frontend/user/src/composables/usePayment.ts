@@ -25,12 +25,6 @@ import QRCode from 'qrcode'
 import { isFixedPayment as isFixedPaymentResult } from '../utils/fixedCashier'
 import { type PageAlert } from '../utils/alerts'
 import { loadGuestOrderAuth, saveGuestOrderAuth } from '../utils/guestOrderAuth'
-import {
-  ensureMaimenPayGuide,
-  resolveMaimenInteractionMode,
-  resolveMaimenPayLink,
-  resolveMaimenQRCode,
-} from '../extensions/maimen/payGuide'
 
 /**
  * 支付页共享逻辑（classic + vault 双模板共用）。
@@ -197,7 +191,7 @@ export function usePayment() {
 
   const paymentChannelType = computed(() => String(paymentResult.value?.channel_type || resultChannel.value?.channel_type || '').toLowerCase())
 
-  const interactionMode = computed(() => resolveMaimenInteractionMode(paymentResult.value))
+  const interactionMode = computed(() => String(paymentResult.value?.interaction_mode || '').trim().toLowerCase())
   const paymentPresentationMode = computed(() => resolvePaymentPresentationMode(interactionMode.value))
 
   const interactionLabel = computed(() => {
@@ -222,23 +216,8 @@ export function usePayment() {
     isTelegramMiniApp.value ? t('payment.redirectOpenedTelegram') : t('payment.redirectOpened')
   ))
 
-  const payLink = computed(() => isFixedPayment.value ? '' : resolveMaimenPayLink(paymentResult.value))
-  const qrCodeContent = computed(() => isFixedPayment.value ? '' : resolveMaimenQRCode(paymentResult.value))
-  watch(
-    () => [paymentResult.value, guestAuth.value.email, guestAuth.value.order_password],
-    () => {
-      const current = paymentResult.value
-      if (!current) return
-      void ensureMaimenPayGuide(current, {
-        orderNo: String(current?.order_no || orderNoResolved.value || ''),
-        guest: isGuest.value && hasGuestAuth.value
-          ? { email: guestAuth.value.email, order_password: guestAuth.value.order_password }
-          : null,
-      })
-    },
-    { immediate: true }
-  )
-
+  const payLink = computed(() => isFixedPayment.value ? '' : String(paymentResult.value?.pay_url || '').trim())
+  const qrCodeContent = computed(() => isFixedPayment.value ? '' : String(paymentResult.value?.qr_code || '').trim())
   const cryptoWalletAddress = computed(() => isFixedPayment.value ? '' : String(paymentResult.value?.wallet_address || '').trim())
   const cryptoChainAmount = computed(() => isFixedPayment.value ? '' : String(paymentResult.value?.chain_amount || '').trim())
   const cryptoChain = computed(() => isFixedPayment.value ? '' : String(paymentResult.value?.chain || '').trim())
